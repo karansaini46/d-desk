@@ -3,6 +3,8 @@
   "private": true,
   "packageManager": "pnpm@10.0.0",
   "scripts": {
+    "db:start": "docker compose up -d postgres",
+    "db:stop": "docker compose down",
     "dev": "concurrently -n client,server -c cyan,green \"pnpm --filter client dev\" \"pnpm --filter server dev\"",
     "build": "pnpm -r build",
     "test": "pnpm -r test"
@@ -11,4 +13,3 @@
     "concurrently": "latest"
   }
 }
-
