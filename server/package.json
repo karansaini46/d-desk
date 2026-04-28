@@ -3,11 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch src/index.js",
-    "build": "node --eval \"console.log('server build: no compilation required')\"",
-    "test": "node --test"
+    "dev": "nodemon --watch src --ext ts --exec \"ts-node --esm src/index.ts\"",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "pnpm run build && node --test"
   },
   "dependencies": {
     "express": "latest"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.9.1",
+    "nodemon": "^3.1.10",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
   }
 }
