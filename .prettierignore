@@ -1,0 +1,6 @@
+ d desk
+coverage
+dist
+node_modules
+server/prisma/migrations
+server/src/generated

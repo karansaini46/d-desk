@@ -1,7 +1,7 @@
 const checks = [
   "Vite dev server is pinned to localhost:5173",
   "Tailwind utility classes style this card",
-  "The import path for this component resolves via @/components/TestCard"
+  "The import path for this component resolves via @/components/TestCard",
 ];
 
 export function TestCard() {
