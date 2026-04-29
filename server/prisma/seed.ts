@@ -1,4 +1,5 @@
 import "dotenv/config";
+import bcrypt from "bcrypt";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, TicketStatus } from "../src/generated/prisma/client.ts";
 
@@ -19,12 +20,18 @@ const adapter = new PrismaPg({
 const prisma = new PrismaClient({ adapter });
 
 async function main(): Promise<void> {
+  const passwordHash = await bcrypt.hash("TempPassword123!", 12);
+
   const user = await prisma.user.upsert({
     where: { email: "owner@example.com" },
-    update: { name: "Primary Owner" },
+    update: {
+      name: "Primary Owner",
+      passwordHash,
+    },
     create: {
       email: "owner@example.com",
       name: "Primary Owner",
+      passwordHash,
     },
   });
 
