@@ -16,6 +16,12 @@ enum TicketStatus {
   DONE
 }
 
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
 model User {
   id              String    @id @default(cuid())
   email           String    @unique
@@ -61,6 +67,7 @@ model Ticket {
   title       String
   description String?
   status      TicketStatus @default(TODO)
+  priority    TicketPriority @default(MEDIUM)
   projectId   String
   assigneeId  String?
   project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
