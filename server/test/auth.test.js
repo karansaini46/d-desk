@@ -3,7 +3,7 @@ import test from "node:test";
 
 import jwt from "jsonwebtoken";
 
-import { getCurrentUser, login, register } from "../dist/auth.js";
+import { getCurrentUser, login, refresh, register } from "../dist/auth.js";
 import { requireAuth } from "../dist/auth-middleware.js";
 
 process.env.JWT_ACCESS_SECRET = "test-access-secret";
@@ -14,45 +14,108 @@ process.env.BCRYPT_SALT_ROUNDS = "4";
 
 function createPrismaStub() {
   const users = [];
+  const refreshTokens = [];
+  const prisma = {
+    user: {
+      async create({ data }) {
+        const user = {
+          id: `user-${users.length + 1}`,
+          email: data.email,
+          name: data.name,
+          passwordHash: data.passwordHash,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        users.push(user);
+
+        return user;
+      },
+      async findUnique({ where }) {
+        if (where.email) {
+          return users.find((user) => user.email === where.email) ?? null;
+        }
+
+        if (where.id) {
+          return users.find((user) => user.id === where.id) ?? null;
+        }
+
+        return null;
+      },
+    },
+    refreshToken: {
+      async create({ data }) {
+        const refreshToken = {
+          id: `refresh-token-${refreshTokens.length + 1}`,
+          userId: data.userId,
+          tokenHash: data.tokenHash,
+          expiresAt: data.expiresAt,
+          revokedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        refreshTokens.push(refreshToken);
+
+        return refreshToken;
+      },
+      async findUnique({ where, include }) {
+        const refreshToken =
+          refreshTokens.find((token) => token.tokenHash === where.tokenHash) ??
+          refreshTokens.find((token) => token.id === where.id) ??
+          null;
+
+        if (!refreshToken) {
+          return null;
+        }
+
+        if (include?.user) {
+          return {
+            ...refreshToken,
+            user: users.find((user) => user.id === refreshToken.userId) ?? null,
+          };
+        }
+
+        return refreshToken;
+      },
+      async updateMany({ where, data }) {
+        const refreshToken = refreshTokens.find(
+          (token) =>
+            token.id === where.id &&
+            (where.revokedAt === undefined ||
+              token.revokedAt === where.revokedAt)
+        );
+
+        if (!refreshToken) {
+          return { count: 0 };
+        }
+
+        Object.assign(refreshToken, data, { updatedAt: new Date() });
+
+        return { count: 1 };
+      },
+    },
+    async $transaction(callback) {
+      return callback(prisma);
+    },
+  };
 
   return {
     users,
-    prisma: {
-      user: {
-        async create({ data }) {
-          const user = {
-            id: `user-${users.length + 1}`,
-            email: data.email,
-            name: data.name,
-            passwordHash: data.passwordHash,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          };
-
-          users.push(user);
-
-          return user;
-        },
-        async findUnique({ where }) {
-          if (where.email) {
-            return users.find((user) => user.email === where.email) ?? null;
-          }
-
-          if (where.id) {
-            return users.find((user) => user.id === where.id) ?? null;
-          }
-
-          return null;
-        },
-      },
-    },
+    refreshTokens,
+    prisma,
   };
 }
 
 function createMockResponse() {
   return {
     body: undefined,
+    cookies: {},
     statusCode: undefined,
+    cookie(name, value, options) {
+      this.cookies[name] = { value, options };
+      return this;
+    },
     status(code) {
       this.statusCode = code;
       return this;
@@ -64,7 +127,7 @@ function createMockResponse() {
   };
 }
 
-function createMockRequest(body, prisma) {
+function createMockRequest(body, prisma, headers = {}) {
   return {
     app: {
       locals: {
@@ -72,6 +135,9 @@ function createMockRequest(body, prisma) {
       },
     },
     body,
+    get(name) {
+      return headers[name.toLowerCase()];
+    },
   };
 }
 
@@ -93,7 +159,17 @@ function createMockAuthRequest({ authorization, prisma, user }) {
   };
 }
 
-test("POST /auth/register returns 201 and a JWT pair", async () => {
+function getRefreshTokenCookie(response) {
+  return response.cookies.refresh_token;
+}
+
+function createRefreshCookieHeader(refreshToken) {
+  return {
+    cookie: `refresh_token=${encodeURIComponent(refreshToken)}`,
+  };
+}
+
+test("POST /auth/register returns 201, an access token, and an httpOnly refresh cookie", async () => {
   const { prisma, users } = createPrismaStub();
   const request = createMockRequest(
     {
@@ -110,19 +186,24 @@ test("POST /auth/register returns 201 and a JWT pair", async () => {
   assert.equal(response.statusCode, 201);
   assert.equal(response.body.user.email, "casey@example.com");
   assert.equal(typeof response.body.tokens.accessToken, "string");
-  assert.equal(typeof response.body.tokens.refreshToken, "string");
+  assert.equal(response.body.tokens.refreshToken, undefined);
 
   const accessPayload = jwt.verify(
     response.body.tokens.accessToken,
     process.env.JWT_ACCESS_SECRET
   );
+  const refreshTokenCookie = getRefreshTokenCookie(response);
   const refreshPayload = jwt.verify(
-    response.body.tokens.refreshToken,
+    refreshTokenCookie.value,
     process.env.JWT_REFRESH_SECRET
   );
 
   assert.equal(accessPayload.email, "casey@example.com");
   assert.equal(refreshPayload.email, "casey@example.com");
+  assert.equal(refreshTokenCookie.options.httpOnly, true);
+  assert.equal(refreshTokenCookie.options.sameSite, "lax");
+  assert.equal(refreshTokenCookie.options.path, "/auth");
+  assert.equal(refreshTokenCookie.options.secure, false);
   assert.notEqual(users[0].passwordHash, "SuperSecret123!");
   assert.equal(response.body.user.passwordHash, undefined);
 });
@@ -159,7 +240,7 @@ test("POST /auth/login returns 401 for a wrong password", async () => {
   assert.deepEqual(response.body, { error: "Invalid email or password." });
 });
 
-test("POST /auth/login returns 200 and a JWT pair for valid credentials", async () => {
+test("POST /auth/login returns 200, an access token, and an httpOnly refresh cookie", async () => {
   const { prisma } = createPrismaStub();
 
   await register(
@@ -190,7 +271,103 @@ test("POST /auth/login returns 200 and a JWT pair for valid credentials", async 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.user.email, "taylor@example.com");
   assert.equal(typeof response.body.tokens.accessToken, "string");
-  assert.equal(typeof response.body.tokens.refreshToken, "string");
+  assert.equal(response.body.tokens.refreshToken, undefined);
+  assert.equal(typeof getRefreshTokenCookie(response).value, "string");
+  assert.equal(getRefreshTokenCookie(response).options.httpOnly, true);
+});
+
+test("POST /auth/refresh returns a new access token and rotates the refresh cookie", async () => {
+  const { prisma } = createPrismaStub();
+  const registerResponse = createMockResponse();
+
+  await register(
+    createMockRequest(
+      {
+        name: "Riley Example",
+        email: "riley@example.com",
+        password: "ValidPassword123!",
+      },
+      prisma
+    ),
+    registerResponse
+  );
+
+  const response = createMockResponse();
+  const refreshToken = getRefreshTokenCookie(registerResponse).value;
+
+  await refresh(
+    createMockRequest({}, prisma, createRefreshCookieHeader(refreshToken)),
+    response
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(typeof response.body.tokens.accessToken, "string");
+  assert.equal(response.body.tokens.refreshToken, undefined);
+  assert.equal(typeof getRefreshTokenCookie(response).value, "string");
+  assert.notEqual(getRefreshTokenCookie(response).value, refreshToken);
+});
+
+test("POST /auth/refresh rejects an old refresh token after rotation", async () => {
+  const { prisma } = createPrismaStub();
+  const registerResponse = createMockResponse();
+
+  await register(
+    createMockRequest(
+      {
+        name: "Morgan Example",
+        email: "morgan@example.com",
+        password: "ValidPassword123!",
+      },
+      prisma
+    ),
+    registerResponse
+  );
+
+  const oldRefreshToken = getRefreshTokenCookie(registerResponse).value;
+  const firstRefreshResponse = createMockResponse();
+
+  await refresh(
+    createMockRequest({}, prisma, createRefreshCookieHeader(oldRefreshToken)),
+    firstRefreshResponse
+  );
+
+  const secondRefreshResponse = createMockResponse();
+
+  await refresh(
+    createMockRequest({}, prisma, createRefreshCookieHeader(oldRefreshToken)),
+    secondRefreshResponse
+  );
+
+  assert.equal(firstRefreshResponse.statusCode, 200);
+  assert.equal(secondRefreshResponse.statusCode, 403);
+  assert.deepEqual(secondRefreshResponse.body, { error: "Forbidden." });
+});
+
+test("POST /auth/refresh returns 403 without a refresh token", async () => {
+  const { prisma } = createPrismaStub();
+  const response = createMockResponse();
+
+  await refresh(createMockRequest({}, prisma), response);
+
+  assert.equal(response.statusCode, 403);
+  assert.deepEqual(response.body, { error: "Forbidden." });
+});
+
+test("POST /auth/refresh returns 403 for an invalid refresh token", async () => {
+  const { prisma } = createPrismaStub();
+  const response = createMockResponse();
+
+  await refresh(
+    createMockRequest(
+      {},
+      prisma,
+      createRefreshCookieHeader("invalid-refresh-token")
+    ),
+    response
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.deepEqual(response.body, { error: "Forbidden." });
 });
 
 test("auth middleware returns 401 without a Bearer token", async () => {

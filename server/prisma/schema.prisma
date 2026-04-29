@@ -21,10 +21,25 @@ model User {
   email           String    @unique
   name            String
   passwordHash    String
+  refreshTokens   RefreshToken[]
   projects        Project[] @relation("ProjectOwner")
   assignedTickets Ticket[] @relation("TicketAssignee")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Project {
