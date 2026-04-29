@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from "express";
 import authRouter from "./auth.ts";
+import projectsRouter from "./projects.ts";
 import ticketsRouter from "./tickets.ts";
 import prisma from "./lib/prisma.ts";
 import type { PrismaClient } from "./generated/prisma/client.ts";
@@ -15,6 +16,7 @@ export function createApp(prismaClient: PrismaClient = prisma) {
   app.locals.prisma = prismaClient;
   app.get("/health", getHealth);
   app.use("/auth", authRouter);
+  app.use("/projects", projectsRouter);
   app.use("/projects/:id/tickets", ticketsRouter);
 
   return app;

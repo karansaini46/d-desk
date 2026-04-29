@@ -8,6 +8,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.100.6",
     "axios": "^1.15.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

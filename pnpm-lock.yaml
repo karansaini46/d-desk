@@ -43,6 +43,9 @@ importers:
 
   client:
     dependencies:
+      "@tanstack/react-query":
+        specifier: ^5.100.6
+        version: 5.100.6(react@18.3.1)
       axios:
         specifier: ^1.15.2
         version: 1.15.2
@@ -1344,6 +1347,20 @@ packages:
         integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==,
       }
 
+  "@tanstack/query-core@5.100.6":
+    resolution:
+      {
+        integrity: sha512-Os2CPUr98to98RYm+D4qGqGkiffn7MGSyl2547a4MljVkHE30AMJRqTiyCqBfMwzAx/I91vCkAxp5tHSla6Twg==,
+      }
+
+  "@tanstack/react-query@5.100.6":
+    resolution:
+      {
+        integrity: sha512-uVSrps0PV16Cxmcn2rvL+dUhwTpTUtiRW347AEeYxMZXO2pZe9ja7E24PAMGoQ5u2g89DD8u4QhOviBk+RN8RA==,
+      }
+    peerDependencies:
+      react: ^18 || ^19
+
   "@tsconfig/node10@1.0.12":
     resolution:
       {
@@ -2004,7 +2021,7 @@ packages:
   cookie@1.1.1:
     resolution:
       {
-        integrity: sha512-qvKhgUjZGoZlI0Pz5gACN0WlQuq8D4QmFusxTaqHSht3No9S6IftEHNtvyhIqa5sctHGdK1qFTJGVB4c5gejKQ==,
+        integrity: sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ==,
       }
     engines: { node: ">=18" }
 
@@ -3947,12 +3964,6 @@ packages:
     engines: { node: ">=10" }
     hasBin: true
 
-  set-cookie-parser@2.7.2:
-    resolution:
-      {
-        integrity: sha512-dRPwVBiN08m0Q0w3w6wSpK6NcbN6Zl7bvy5j3px6YtZCg7iui0t4V7qsmVHi1gXv2O2lATKp4YI6r7zyXcHDg==,
-      }
-
   send@1.2.1:
     resolution:
       {
@@ -3972,6 +3983,12 @@ packages:
         integrity: sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==,
       }
     engines: { node: ">= 18" }
+
+  set-cookie-parser@2.7.2:
+    resolution:
+      {
+        integrity: sha512-oeM1lpU/UvhTxw+g3cIfxXHyJRc/uidd3yK1P242gzHds0udQBYzs3y8j4gCCW+ZJ7ad0yctld8RYO+bdurlvw==,
+      }
 
   setprototypeof@1.2.0:
     resolution:
@@ -5126,6 +5143,13 @@ snapshots:
     optional: true
 
   "@standard-schema/spec@1.1.0": {}
+
+  "@tanstack/query-core@5.100.6": {}
+
+  "@tanstack/react-query@5.100.6(react@18.3.1)":
+    dependencies:
+      "@tanstack/query-core": 5.100.6
+      react: 18.3.1
 
   "@tsconfig/node10@1.0.12": {}
 
@@ -6663,8 +6687,6 @@ snapshots:
 
   semver@7.7.4: {}
 
-  set-cookie-parser@2.7.2: {}
-
   send@1.2.1:
     dependencies:
       debug: 4.4.3(supports-color@5.5.0)
@@ -6691,6 +6713,8 @@ snapshots:
       send: 1.2.1
     transitivePeerDependencies:
       - supports-color
+
+  set-cookie-parser@2.7.2: {}
 
   setprototypeof@1.2.0: {}
 

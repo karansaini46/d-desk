@@ -26,6 +26,19 @@ type RegisterPayload = LoginPayload & {
   name: string;
 };
 
+export type Project = {
+  id: string;
+  name: string;
+  description: string | null;
+  ticketCount: number;
+  updatedAt: string;
+};
+
+export type CreateProjectPayload = {
+  name: string;
+  description?: string;
+};
+
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retry?: boolean;
 };
@@ -160,5 +173,25 @@ export async function logoutRequest(): Promise<void> {
     await api.post("/auth/logout");
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to log out."));
+  }
+}
+
+export async function listProjectsRequest(): Promise<Project[]> {
+  try {
+    const response = await api.get<{ projects: Project[] }>("/projects");
+    return response.data.projects;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to load projects."));
+  }
+}
+
+export async function createProjectRequest(
+  payload: CreateProjectPayload
+): Promise<Project> {
+  try {
+    const response = await api.post<{ project: Project }>("/projects", payload);
+    return response.data.project;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to create project."));
   }
 }
