@@ -38,6 +38,7 @@ const authRouter = Router();
 authRouter.post("/register", register);
 authRouter.post("/login", login);
 authRouter.post("/refresh", refresh);
+authRouter.post("/logout", logout);
 authRouter.get("/me", requireAuth, getCurrentUser);
 
 function getPrisma(request: Request): PrismaClient {
@@ -173,6 +174,15 @@ function setRefreshTokenCookie(response: Response, refreshToken: string): void {
     secure: process.env.NODE_ENV === "production",
     path: "/auth",
     expires: getRefreshTokenExpiration(refreshToken),
+  });
+}
+
+function clearRefreshTokenCookie(response: Response): void {
+  response.clearCookie(REFRESH_TOKEN_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/auth",
   });
 }
 
@@ -385,6 +395,30 @@ export async function refresh(
     });
   } catch {
     response.status(500).json({ error: "Unable to refresh token." });
+  }
+}
+
+export async function logout(
+  request: Request,
+  response: Response
+): Promise<void> {
+  const refreshToken = getRefreshTokenCookie(request);
+
+  try {
+    if (refreshToken) {
+      await getPrisma(request).refreshToken.updateMany({
+        where: {
+          tokenHash: hashToken(refreshToken),
+          revokedAt: null,
+        },
+        data: { revokedAt: new Date() },
+      });
+    }
+
+    clearRefreshTokenCookie(response);
+    response.status(204).send();
+  } catch {
+    response.status(500).json({ error: "Unable to log out." });
   }
 }
 

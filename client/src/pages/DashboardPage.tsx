@@ -1,7 +1,17 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/auth/useAuth";
 
 export function DashboardPage() {
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    await logout();
+    navigate("/login", { replace: true });
+  };
 
   return (
     <main className="min-h-screen bg-slate-950 px-5 py-10 text-slate-50">
@@ -17,10 +27,11 @@ export function DashboardPage() {
           </div>
           <button
             className="w-full rounded-md border border-slate-700 px-4 py-2.5 font-medium text-slate-100 transition hover:border-teal-300 hover:text-teal-200 sm:w-auto"
-            onClick={logout}
+            disabled={isLoggingOut}
+            onClick={handleLogout}
             type="button"
           >
-            Log out
+            {isLoggingOut ? "Logging out..." : "Log out"}
           </button>
         </div>
 

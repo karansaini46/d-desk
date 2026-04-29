@@ -3,7 +3,13 @@ import test from "node:test";
 
 import jwt from "jsonwebtoken";
 
-import { getCurrentUser, login, refresh, register } from "../dist/auth.js";
+import {
+  getCurrentUser,
+  login,
+  logout,
+  refresh,
+  register,
+} from "../dist/auth.js";
 import { requireAuth } from "../dist/auth-middleware.js";
 
 process.env.JWT_ACCESS_SECRET = "test-access-secret";
@@ -81,7 +87,9 @@ function createPrismaStub() {
       async updateMany({ where, data }) {
         const refreshToken = refreshTokens.find(
           (token) =>
-            token.id === where.id &&
+            (where.id === undefined || token.id === where.id) &&
+            (where.tokenHash === undefined ||
+              token.tokenHash === where.tokenHash) &&
             (where.revokedAt === undefined ||
               token.revokedAt === where.revokedAt)
         );
@@ -116,8 +124,16 @@ function createMockResponse() {
       this.cookies[name] = { value, options };
       return this;
     },
+    clearCookie(name, options) {
+      this.cookies[name] = { value: "", options, cleared: true };
+      return this;
+    },
     status(code) {
       this.statusCode = code;
+      return this;
+    },
+    send(payload) {
+      this.body = payload;
       return this;
     },
     json(payload) {
@@ -368,6 +384,46 @@ test("POST /auth/refresh returns 403 for an invalid refresh token", async () => 
 
   assert.equal(response.statusCode, 403);
   assert.deepEqual(response.body, { error: "Forbidden." });
+});
+
+test("POST /auth/logout revokes the refresh token and clears the cookie", async () => {
+  const { prisma, refreshTokens } = createPrismaStub();
+  const registerResponse = createMockResponse();
+
+  await register(
+    createMockRequest(
+      {
+        name: "Avery Example",
+        email: "avery@example.com",
+        password: "ValidPassword123!",
+      },
+      prisma
+    ),
+    registerResponse
+  );
+
+  const refreshToken = getRefreshTokenCookie(registerResponse).value;
+  const response = createMockResponse();
+
+  await logout(
+    createMockRequest({}, prisma, createRefreshCookieHeader(refreshToken)),
+    response
+  );
+
+  assert.equal(response.statusCode, 204);
+  assert.equal(response.body, undefined);
+  assert.equal(getRefreshTokenCookie(response).cleared, true);
+  assert.equal(getRefreshTokenCookie(response).options.path, "/auth");
+  assert.ok(refreshTokens[0].revokedAt instanceof Date);
+
+  const refreshResponse = createMockResponse();
+
+  await refresh(
+    createMockRequest({}, prisma, createRefreshCookieHeader(refreshToken)),
+    refreshResponse
+  );
+
+  assert.equal(refreshResponse.statusCode, 403);
 });
 
 test("auth middleware returns 401 without a Bearer token", async () => {

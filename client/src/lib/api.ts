@@ -1,3 +1,9 @@
+import axios, {
+  AxiosError,
+  type AxiosInstance,
+  type InternalAxiosRequestConfig,
+} from "axios";
+
 export type AuthUser = {
   id: string;
   email: string;
@@ -20,6 +26,10 @@ type RegisterPayload = LoginPayload & {
   name: string;
 };
 
+type RetryableRequestConfig = InternalAxiosRequestConfig & {
+  _retry?: boolean;
+};
+
 export class ApiError extends Error {
   constructor(message: string) {
     super(message);
@@ -27,42 +37,128 @@ export class ApiError extends Error {
   }
 }
 
-async function parseJsonResponse<T>(response: Response): Promise<T> {
-  const payload = (await response.json().catch(() => ({}))) as {
-    error?: unknown;
-  };
+export const api: AxiosInstance = axios.create({
+  withCredentials: true,
+});
 
-  if (!response.ok) {
-    throw new ApiError(
-      typeof payload.error === "string" ? payload.error : "Request failed."
-    );
+let accessToken: string | null = null;
+let refreshPromise: Promise<AuthResponse> | null = null;
+
+export function setApiAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+function shouldSkipAuthRefresh(url: string | undefined): boolean {
+  return (
+    url === "/auth/login" ||
+    url === "/auth/register" ||
+    url === "/auth/refresh" ||
+    url === "/auth/logout"
+  );
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError<{ error?: unknown }>(error)) {
+    const message = error.response?.data?.error;
+
+    if (typeof message === "string") {
+      return message;
+    }
   }
 
-  return payload as T;
+  return fallback;
 }
 
-async function postAuth<TPayload>(
+async function refreshAccessToken(): Promise<AuthResponse> {
+  if (!refreshPromise) {
+    refreshPromise = api
+      .post<AuthResponse>("/auth/refresh")
+      .then((response) => {
+        setApiAccessToken(response.data.tokens.accessToken);
+        return response.data;
+      })
+      .catch((error) => {
+        setApiAccessToken(null);
+        throw error;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+
+  return refreshPromise;
+}
+
+async function requestAuthResponse<TPayload>(
   path: string,
-  payload: TPayload
+  payload: TPayload,
+  fallbackError: string
 ): Promise<AuthResponse> {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    credentials: "include",
-    body: JSON.stringify(payload),
-  });
-
-  return parseJsonResponse<AuthResponse>(response);
+  try {
+    const response = await api.post<AuthResponse>(path, payload);
+    return response.data;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, fallbackError));
+  }
 }
+
+api.interceptors.request.use((config) => {
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const originalRequest = error.config as RetryableRequestConfig | undefined;
+
+    if (
+      error.response?.status !== 401 ||
+      !originalRequest ||
+      originalRequest._retry ||
+      shouldSkipAuthRefresh(originalRequest.url)
+    ) {
+      throw error;
+    }
+
+    originalRequest._retry = true;
+
+    try {
+      const authResponse = await refreshAccessToken();
+      originalRequest.headers.Authorization = `Bearer ${authResponse.tokens.accessToken}`;
+
+      return api(originalRequest);
+    } catch (refreshError) {
+      throw refreshError;
+    }
+  }
+);
 
 export function loginRequest(payload: LoginPayload): Promise<AuthResponse> {
-  return postAuth("/auth/login", payload);
+  return requestAuthResponse("/auth/login", payload, "Unable to log in.");
 }
 
 export function registerRequest(
   payload: RegisterPayload
 ): Promise<AuthResponse> {
-  return postAuth("/auth/register", payload);
+  return requestAuthResponse("/auth/register", payload, "Unable to register.");
+}
+
+export async function refreshRequest(): Promise<AuthResponse> {
+  try {
+    return await refreshAccessToken();
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to refresh session."));
+  }
+}
+
+export async function logoutRequest(): Promise<void> {
+  try {
+    await api.post("/auth/logout");
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to log out."));
+  }
 }

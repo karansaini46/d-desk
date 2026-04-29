@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/auth/useAuth";
 import { ApiError } from "@/lib/api";
 
@@ -13,8 +13,12 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function LoginPage() {
   const { login } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const [serverError, setServerError] = useState<string | null>(null);
+  const from =
+    (location.state as { from?: { pathname?: string } } | null)?.from
+      ?.pathname ?? "/dashboard";
   const {
     control,
     handleSubmit,
@@ -35,7 +39,7 @@ export function LoginPage() {
         email: values.email.trim(),
         password: values.password,
       });
-      navigate("/dashboard", { replace: true });
+      navigate(from, { replace: true });
     } catch (error) {
       setServerError(
         error instanceof ApiError ? error.message : "Unable to log in."
