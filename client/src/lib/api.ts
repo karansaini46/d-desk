@@ -39,6 +39,30 @@ export type CreateProjectPayload = {
   description?: string;
 };
 
+export type TicketStatus = "todo" | "in-progress" | "done";
+
+export type TicketPriority = "low" | "medium" | "high";
+
+export type Ticket = {
+  id: string;
+  title: string;
+  description: string | null;
+  status: TicketStatus;
+  priority: TicketPriority;
+  projectId: string;
+  assigneeId: string | null;
+  assignee: AuthUser | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type UpdateTicketPayload = Partial<{
+  title: string;
+  description: string | null;
+  status: TicketStatus;
+  priority: TicketPriority;
+}>;
+
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retry?: boolean;
 };
@@ -193,5 +217,36 @@ export async function createProjectRequest(
     return response.data.project;
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to create project."));
+  }
+}
+
+export async function listTicketsRequest(projectId: string): Promise<Ticket[]> {
+  try {
+    const response = await api.get<{ tickets: Ticket[] }>(
+      `/projects/${projectId}/tickets`
+    );
+    return response.data.tickets;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to load tickets."));
+  }
+}
+
+export async function updateTicketRequest({
+  projectId,
+  ticketId,
+  payload,
+}: {
+  projectId: string;
+  ticketId: string;
+  payload: UpdateTicketPayload;
+}): Promise<Ticket> {
+  try {
+    const response = await api.patch<{ ticket: Ticket }>(
+      `/projects/${projectId}/tickets/${ticketId}`,
+      payload
+    );
+    return response.data.ticket;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to update ticket."));
   }
 }
