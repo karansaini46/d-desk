@@ -3,7 +3,8 @@ import test from "node:test";
 
 import jwt from "jsonwebtoken";
 
-import { login, register } from "../dist/auth.js";
+import { getCurrentUser, login, register } from "../dist/auth.js";
+import { requireAuth } from "../dist/auth-middleware.js";
 
 process.env.JWT_ACCESS_SECRET = "test-access-secret";
 process.env.JWT_REFRESH_SECRET = "test-refresh-secret";
@@ -33,7 +34,15 @@ function createPrismaStub() {
           return user;
         },
         async findUnique({ where }) {
-          return users.find((user) => user.email === where.email) ?? null;
+          if (where.email) {
+            return users.find((user) => user.email === where.email) ?? null;
+          }
+
+          if (where.id) {
+            return users.find((user) => user.id === where.id) ?? null;
+          }
+
+          return null;
         },
       },
     },
@@ -63,6 +72,24 @@ function createMockRequest(body, prisma) {
       },
     },
     body,
+  };
+}
+
+function createMockAuthRequest({ authorization, prisma, user }) {
+  return {
+    app: {
+      locals: {
+        prisma,
+      },
+    },
+    get(name) {
+      if (name.toLowerCase() === "authorization") {
+        return authorization;
+      }
+
+      return undefined;
+    },
+    user,
   };
 }
 
@@ -164,4 +191,105 @@ test("POST /auth/login returns 200 and a JWT pair for valid credentials", async 
   assert.equal(response.body.user.email, "taylor@example.com");
   assert.equal(typeof response.body.tokens.accessToken, "string");
   assert.equal(typeof response.body.tokens.refreshToken, "string");
+});
+
+test("auth middleware returns 401 without a Bearer token", async () => {
+  const { prisma } = createPrismaStub();
+  const request = createMockAuthRequest({ prisma });
+  const response = createMockResponse();
+  let nextCalled = false;
+
+  await requireAuth(request, response, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, false);
+  assert.equal(response.statusCode, 401);
+  assert.deepEqual(response.body, { error: "Unauthorized." });
+});
+
+test("auth middleware returns 401 for an expired access token", async () => {
+  const { prisma } = createPrismaStub();
+  const expiredToken = jwt.sign(
+    {
+      sub: "user-1",
+      email: "expired@example.com",
+    },
+    process.env.JWT_ACCESS_SECRET,
+    { expiresIn: -1 }
+  );
+  const request = createMockAuthRequest({
+    authorization: `Bearer ${expiredToken}`,
+    prisma,
+  });
+  const response = createMockResponse();
+  let nextCalled = false;
+
+  await requireAuth(request, response, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, false);
+  assert.equal(response.statusCode, 401);
+  assert.deepEqual(response.body, { error: "Unauthorized." });
+});
+
+test("auth middleware populates req.user for a valid access token", async () => {
+  const { prisma } = createPrismaStub();
+  const user = await prisma.user.create({
+    data: {
+      email: "sam@example.com",
+      name: "Sam Example",
+      passwordHash: "hashed-password",
+    },
+  });
+  const accessToken = jwt.sign(
+    {
+      sub: user.id,
+      email: user.email,
+    },
+    process.env.JWT_ACCESS_SECRET,
+    { expiresIn: "15m" }
+  );
+  const request = createMockAuthRequest({
+    authorization: `Bearer ${accessToken}`,
+    prisma,
+  });
+  const response = createMockResponse();
+  let nextCalled = false;
+
+  await requireAuth(request, response, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, true);
+  assert.equal(response.statusCode, undefined);
+  assert.deepEqual(request.user, {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+  });
+});
+
+test("GET /auth/me returns the authenticated user", () => {
+  const response = createMockResponse();
+  const request = createMockAuthRequest({
+    prisma: createPrismaStub().prisma,
+    user: {
+      id: "user-1",
+      email: "sam@example.com",
+      name: "Sam Example",
+    },
+  });
+
+  getCurrentUser(request, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, {
+    user: {
+      id: "user-1",
+      email: "sam@example.com",
+      name: "Sam Example",
+    },
+  });
 });

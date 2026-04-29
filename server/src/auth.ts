@@ -1,6 +1,7 @@
 import bcrypt from "bcrypt";
 import { Router, type Request, type Response } from "express";
 import jwt, { type SignOptions } from "jsonwebtoken";
+import { requireAuth } from "./auth-middleware.ts";
 import type { PrismaClient, User } from "./generated/prisma/client.ts";
 
 type AuthRequestBody = {
@@ -19,6 +20,7 @@ const authRouter = Router();
 
 authRouter.post("/register", register);
 authRouter.post("/login", login);
+authRouter.get("/me", requireAuth, getCurrentUser);
 
 function getPrisma(request: Request): PrismaClient {
   return request.app.locals.prisma as PrismaClient;
@@ -207,6 +209,15 @@ export async function login(
   } catch {
     response.status(500).json({ error: "Unable to log in." });
   }
+}
+
+export function getCurrentUser(request: Request, response: Response): void {
+  if (!request.user) {
+    response.status(500).json({ error: "Authenticated user is unavailable." });
+    return;
+  }
+
+  response.status(200).json({ user: request.user });
 }
 
 export default authRouter;
