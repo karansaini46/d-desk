@@ -33,7 +33,7 @@ function sanitizeUser(
   };
 }
 
-function extractBearerToken(
+export function extractBearerToken(
   authorizationHeader: string | undefined
 ): string | null {
   if (!authorizationHeader) {
@@ -59,6 +59,23 @@ function sendUnauthorized(response: Response): void {
   response.status(401).json({ error: "Unauthorized." });
 }
 
+export async function authenticateAccessToken(
+  prisma: PrismaClient,
+  token: string
+): Promise<AuthenticatedUser | null> {
+  const payload = jwt.verify(token, getRequiredEnv("JWT_ACCESS_SECRET"));
+
+  if (!isAccessTokenPayload(payload)) {
+    return null;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: payload.sub },
+  });
+
+  return user ? sanitizeUser(user) : null;
+}
+
 export async function requireAuth(
   request: Request,
   response: Response,
@@ -72,23 +89,14 @@ export async function requireAuth(
   }
 
   try {
-    const payload = jwt.verify(token, getRequiredEnv("JWT_ACCESS_SECRET"));
-
-    if (!isAccessTokenPayload(payload)) {
-      sendUnauthorized(response);
-      return;
-    }
-
-    const user = await getPrisma(request).user.findUnique({
-      where: { id: payload.sub },
-    });
+    const user = await authenticateAccessToken(getPrisma(request), token);
 
     if (!user) {
       sendUnauthorized(response);
       return;
     }
 
-    request.user = sanitizeUser(user);
+    request.user = user;
     next();
   } catch {
     sendUnauthorized(response);
