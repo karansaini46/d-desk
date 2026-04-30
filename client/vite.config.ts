@@ -14,6 +14,10 @@ export default defineConfig({
     proxy: {
       "/auth": "http://localhost:3001",
       "/projects": "http://localhost:3001",
+      "/socket.io": {
+        target: "http://localhost:3001",
+        ws: true,
+      },
     },
   },
 });
