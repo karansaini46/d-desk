@@ -6,7 +6,7 @@ import { createSocketServer } from "./socket.ts";
 const port = Number(process.env.PORT) || 3001;
 const httpServer = createServer(app);
 
-createSocketServer(httpServer, prisma);
+app.locals.socketServer = createSocketServer(httpServer, prisma);
 
 httpServer.listen(port, () => {
   console.log(`server listening on http://localhost:${port}`);

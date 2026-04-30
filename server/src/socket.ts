@@ -7,13 +7,52 @@ import {
 } from "./auth-middleware.ts";
 import type { PrismaClient } from "./generated/prisma/client.ts";
 
+export type TicketEventPayload = {
+  id: string;
+  title: string;
+  description: string | null;
+  status: "todo" | "in-progress" | "done";
+  priority: "low" | "medium" | "high";
+  projectId: string;
+  assigneeId: string | null;
+  assignee: AuthenticatedUser | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 type ServerToClientEvents = {
   connected: (payload: { user: AuthenticatedUser }) => void;
+  "ticket:created": (payload: {
+    projectId: string;
+    ticket: TicketEventPayload;
+  }) => void;
+  "ticket:updated": (payload: {
+    projectId: string;
+    ticket: TicketEventPayload;
+  }) => void;
+  "ticket:deleted": (payload: {
+    projectId: string;
+    ticket: TicketEventPayload;
+  }) => void;
+};
+
+type ClientToServerEvents = {
+  "project:join": (
+    payload: { projectId: string },
+    acknowledge?: (payload: { ok: boolean; error?: string }) => void
+  ) => void;
 };
 
 type SocketData = {
   user: AuthenticatedUser;
 };
+
+export type BoardSocketServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  never,
+  SocketData
+>;
 
 function getQueryToken(value: string | string[] | undefined): string | null {
   if (typeof value === "string" && value.trim()) {
@@ -29,29 +68,95 @@ function getQueryToken(value: string | string[] | undefined): string | null {
   return null;
 }
 
+function getAuthToken(value: unknown): string | null {
+  if (
+    value &&
+    typeof value === "object" &&
+    "token" in value &&
+    typeof value.token === "string" &&
+    value.token.trim()
+  ) {
+    return value.token;
+  }
+
+  return null;
+}
+
 function getHandshakeToken(
   authorizationHeader: string | undefined,
-  query: Record<string, string | string[] | undefined>
+  query: Record<string, string | string[] | undefined>,
+  auth: unknown
 ): string | null {
   return (
     extractBearerToken(authorizationHeader) ??
+    getAuthToken(auth) ??
     getQueryToken(query.token) ??
     getQueryToken(query.accessToken)
   );
 }
 
+function getProjectRoom(projectId: string): string {
+  return `project:${projectId}`;
+}
+
+async function canAccessProject(
+  prisma: PrismaClient,
+  projectId: string,
+  userId: string
+): Promise<boolean> {
+  const project = await prisma.project.findFirst({
+    where: {
+      id: projectId,
+      ownerId: userId,
+    },
+  });
+
+  return Boolean(project);
+}
+
+export function emitTicketCreated(
+  socketServer: BoardSocketServer | undefined,
+  payload: { projectId: string; ticket: TicketEventPayload }
+): void {
+  socketServer
+    ?.to(getProjectRoom(payload.projectId))
+    .emit("ticket:created", payload);
+}
+
+export function emitTicketUpdated(
+  socketServer: BoardSocketServer | undefined,
+  payload: { projectId: string; ticket: TicketEventPayload }
+): void {
+  socketServer
+    ?.to(getProjectRoom(payload.projectId))
+    .emit("ticket:updated", payload);
+}
+
+export function emitTicketDeleted(
+  socketServer: BoardSocketServer | undefined,
+  payload: { projectId: string; ticket: TicketEventPayload }
+): void {
+  socketServer
+    ?.to(getProjectRoom(payload.projectId))
+    .emit("ticket:deleted", payload);
+}
+
 export function createSocketServer(
   httpServer: HttpServer,
   prisma: PrismaClient
-): Server<never, ServerToClientEvents, never, SocketData> {
-  const io = new Server<never, ServerToClientEvents, never, SocketData>(
-    httpServer
-  );
+): BoardSocketServer {
+  const io: BoardSocketServer = new Server<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    never,
+    SocketData
+  >(httpServer);
 
   io.use(async (socket, next) => {
     const token = getHandshakeToken(
       socket.handshake.headers.authorization,
-      socket.handshake.query
+      socket.handshake.query,
+      socket.handshake.auth
     );
 
     if (!token) {
@@ -76,6 +181,27 @@ export function createSocketServer(
 
   io.on("connection", (socket) => {
     socket.emit("connected", { user: socket.data.user });
+
+    socket.on("project:join", async ({ projectId }, acknowledge) => {
+      if (!projectId?.trim()) {
+        acknowledge?.({ ok: false, error: "Project is required." });
+        return;
+      }
+
+      const hasAccess = await canAccessProject(
+        prisma,
+        projectId,
+        socket.data.user.id
+      );
+
+      if (!hasAccess) {
+        acknowledge?.({ ok: false, error: "Not found." });
+        return;
+      }
+
+      await socket.join(getProjectRoom(projectId));
+      acknowledge?.({ ok: true });
+    });
   });
 
   return io;

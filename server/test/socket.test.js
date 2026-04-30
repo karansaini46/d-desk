@@ -6,13 +6,37 @@ import jwt from "jsonwebtoken";
 import { io as createClient } from "socket.io-client";
 
 import { createApp } from "../dist/app.js";
-import { createSocketServer } from "../dist/socket.js";
+import { createSocketServer, emitTicketCreated } from "../dist/socket.js";
 
 process.env.JWT_ACCESS_SECRET = "test-access-secret";
 
 function createPrismaStub() {
   const users = [];
+  const projects = [];
   const prisma = {
+    project: {
+      async create({ data }) {
+        const project = {
+          id: `project-${projects.length + 1}`,
+          name: data.name,
+          ownerId: data.ownerId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        projects.push(project);
+
+        return project;
+      },
+      async findFirst({ where }) {
+        return (
+          projects.find(
+            (project) =>
+              project.id === where.id && project.ownerId === where.ownerId
+          ) ?? null
+        );
+      },
+    },
     user: {
       async create({ data }) {
         const user = {
@@ -36,6 +60,7 @@ function createPrismaStub() {
 
   return {
     prisma,
+    projects,
     users,
   };
 }
@@ -44,6 +69,7 @@ async function startServer(prisma) {
   const app = createApp(prisma);
   const httpServer = createServer(app);
   const socketServer = createSocketServer(httpServer, prisma);
+  app.locals.socketServer = socketServer;
 
   await new Promise((resolve) => {
     httpServer.listen(0, "127.0.0.1", resolve);
@@ -54,6 +80,7 @@ async function startServer(prisma) {
   assert(address && typeof address === "object");
 
   return {
+    socketServer,
     url: `http://127.0.0.1:${address.port}`,
     async close() {
       await new Promise((resolve) => {
@@ -118,6 +145,44 @@ async function waitForConnectedEvent(socket) {
     socket.on("connected", (payload) => {
       clearTimeout(timer);
       socket.close();
+      resolve(payload);
+    });
+  });
+}
+
+async function waitForConnection(socket) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error("Expected socket connection."));
+    }, 1_000);
+
+    socket.on("connect_error", (error) => {
+      clearTimeout(timer);
+      socket.close();
+      reject(error);
+    });
+
+    socket.on("connect", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+async function joinProject(socket, projectId) {
+  return new Promise((resolve) => {
+    socket.emit("project:join", { projectId }, resolve);
+  });
+}
+
+async function waitForSocketEvent(socket, event) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Expected ${event} event.`));
+    }, 1_000);
+
+    socket.once(event, (payload) => {
+      clearTimeout(timer);
       resolve(payload);
     });
   });
@@ -219,6 +284,155 @@ test("socket connection accepts a bearer token header", async () => {
       name: user.name,
     });
   } finally {
+    await server.close();
+  }
+});
+
+test("socket connection joins an owned project room", async () => {
+  const { prisma } = createPrismaStub();
+  const user = await prisma.user.create({
+    data: {
+      email: "owner@example.com",
+      name: "Owner Example",
+      passwordHash: "hashed-password",
+    },
+  });
+  const project = await prisma.project.create({
+    data: {
+      name: "Support",
+      ownerId: user.id,
+    },
+  });
+  const token = createAccessToken(user);
+  const server = await startServer(prisma);
+  const socket = connect(server.url, {
+    auth: { token },
+  });
+
+  try {
+    await waitForConnection(socket);
+    const payload = await joinProject(socket, project.id);
+
+    assert.deepEqual(payload, { ok: true });
+  } finally {
+    socket.close();
+    await server.close();
+  }
+});
+
+test("socket connection rejects unauthorized project rooms", async () => {
+  const { prisma } = createPrismaStub();
+  const owner = await prisma.user.create({
+    data: {
+      email: "owner-two@example.com",
+      name: "Owner Two",
+      passwordHash: "hashed-password",
+    },
+  });
+  const otherUser = await prisma.user.create({
+    data: {
+      email: "viewer@example.com",
+      name: "Viewer Example",
+      passwordHash: "hashed-password",
+    },
+  });
+  const project = await prisma.project.create({
+    data: {
+      name: "Private",
+      ownerId: owner.id,
+    },
+  });
+  const token = createAccessToken(otherUser);
+  const server = await startServer(prisma);
+  const socket = connect(server.url, {
+    auth: { token },
+  });
+
+  try {
+    await waitForConnection(socket);
+    const payload = await joinProject(socket, project.id);
+
+    assert.deepEqual(payload, { ok: false, error: "Not found." });
+  } finally {
+    socket.close();
+    await server.close();
+  }
+});
+
+test("ticket broadcasts reach joined project clients only", async () => {
+  const { prisma } = createPrismaStub();
+  const user = await prisma.user.create({
+    data: {
+      email: "rooms@example.com",
+      name: "Rooms Example",
+      passwordHash: "hashed-password",
+    },
+  });
+  const project = await prisma.project.create({
+    data: {
+      name: "Roadmap",
+      ownerId: user.id,
+    },
+  });
+  const token = createAccessToken(user);
+  const server = await startServer(prisma);
+  const firstSocket = connect(server.url, {
+    auth: { token },
+  });
+  const secondSocket = connect(server.url, {
+    auth: { token },
+  });
+  const unjoinedSocket = connect(server.url, {
+    auth: { token },
+  });
+  let unjoinedReceivedEvent = false;
+
+  unjoinedSocket.on("ticket:created", () => {
+    unjoinedReceivedEvent = true;
+  });
+
+  try {
+    await Promise.all([
+      waitForConnection(firstSocket),
+      waitForConnection(secondSocket),
+      waitForConnection(unjoinedSocket),
+    ]);
+
+    assert.deepEqual(await joinProject(firstSocket, project.id), { ok: true });
+    assert.deepEqual(await joinProject(secondSocket, project.id), { ok: true });
+
+    const firstEvent = waitForSocketEvent(firstSocket, "ticket:created");
+    const secondEvent = waitForSocketEvent(secondSocket, "ticket:created");
+    const payload = {
+      projectId: project.id,
+      ticket: {
+        id: "ticket-1",
+        title: "Review release notes",
+        description: "Confirm scope for launch.",
+        status: "todo",
+        priority: "medium",
+        projectId: project.id,
+        assigneeId: null,
+        assignee: null,
+        createdAt: "2026-04-29T12:00:00.000Z",
+        updatedAt: "2026-04-29T12:00:00.000Z",
+      },
+    };
+
+    emitTicketCreated(server.socketServer, payload);
+
+    assert.deepEqual(await firstEvent, payload);
+    assert.deepEqual(await secondEvent, payload);
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    assert.equal(unjoinedReceivedEvent, false);
+  } finally {
+    firstSocket.close();
+    secondSocket.close();
+    unjoinedSocket.close();
     await server.close();
   }
 });

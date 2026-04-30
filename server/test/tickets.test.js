@@ -71,9 +71,17 @@ function createPrismaStub() {
   ];
 
   function attachAssignee(ticket) {
+    const assignee = users.find((user) => user.id === ticket.assigneeId);
+
     return {
       ...ticket,
-      assignee: users.find((user) => user.id === ticket.assigneeId) ?? null,
+      assignee: assignee
+        ? {
+            id: assignee.id,
+            email: assignee.email,
+            name: assignee.name,
+          }
+        : null,
     };
   }
 
@@ -96,12 +104,12 @@ function createPrismaStub() {
           .map(attachAssignee);
       },
       async findFirst({ where }) {
-        return (
+        const ticket =
           tickets.find(
-            (ticket) =>
-              ticket.id === where.id && ticket.projectId === where.projectId
-          ) ?? null
-        );
+            (item) => item.id === where.id && item.projectId === where.projectId
+          ) ?? null;
+
+        return ticket ? attachAssignee(ticket) : null;
       },
       async create({ data }) {
         const ticket = {
@@ -167,11 +175,33 @@ function createMockResponse() {
   };
 }
 
-function createMockRequest({ body = {}, params = {}, prisma, user } = {}) {
+function createMockSocketServer() {
+  const events = [];
+
+  return {
+    events,
+    to(room) {
+      return {
+        emit(event, payload) {
+          events.push({ event, payload, room });
+        },
+      };
+    },
+  };
+}
+
+function createMockRequest({
+  body = {},
+  params = {},
+  prisma,
+  socketServer,
+  user,
+} = {}) {
   return {
     app: {
       locals: {
         prisma,
+        socketServer,
       },
     },
     body,
@@ -220,8 +250,10 @@ test("POST /projects/:id/tickets with missing title returns 400", async () => {
 
 test("POST /projects/:id/tickets creates a ticket with status, priority, and assignee", async () => {
   const { prisma } = createPrismaStub();
+  const socketServer = createMockSocketServer();
   const request = createMockRequest({
     prisma,
+    socketServer,
     body: {
       title: " Escalate account issue ",
       description: " Customer needs follow-up. ",
@@ -240,6 +272,16 @@ test("POST /projects/:id/tickets creates a ticket with status, priority, and ass
   assert.equal(response.body.ticket.status, "in-progress");
   assert.equal(response.body.ticket.priority, "high");
   assert.equal(response.body.ticket.assigneeId, "user-2");
+  assert.deepEqual(socketServer.events, [
+    {
+      event: "ticket:created",
+      room: "project:project-1",
+      payload: {
+        projectId: "project-1",
+        ticket: response.body.ticket,
+      },
+    },
+  ]);
 });
 
 test("POST /projects/:id/tickets rejects invalid status and priority", async () => {
@@ -274,8 +316,10 @@ test("POST /projects/:id/tickets rejects invalid status and priority", async () 
 
 test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () => {
   const { prisma } = createPrismaStub();
+  const socketServer = createMockSocketServer();
   const request = createMockRequest({
     prisma,
+    socketServer,
     params: {
       ticketId: "ticket-1",
     },
@@ -295,6 +339,16 @@ test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () =>
   assert.equal(response.body.ticket.status, "done");
   assert.equal(response.body.ticket.priority, "low");
   assert.equal(response.body.ticket.assigneeId, null);
+  assert.deepEqual(socketServer.events, [
+    {
+      event: "ticket:updated",
+      room: "project:project-1",
+      payload: {
+        projectId: "project-1",
+        ticket: response.body.ticket,
+      },
+    },
+  ]);
 });
 
 test("PATCH /projects/:id/tickets/:ticketId rejects invalid enum values", async () => {
@@ -319,8 +373,10 @@ test("PATCH /projects/:id/tickets/:ticketId rejects invalid enum values", async 
 
 test("DELETE /projects/:id/tickets/:ticketId deletes a nested ticket", async () => {
   const { prisma, tickets } = createPrismaStub();
+  const socketServer = createMockSocketServer();
   const request = createMockRequest({
     prisma,
+    socketServer,
     params: {
       ticketId: "ticket-1",
     },
@@ -335,6 +391,31 @@ test("DELETE /projects/:id/tickets/:ticketId deletes a nested ticket", async () 
     tickets.some((ticket) => ticket.id === "ticket-1"),
     false
   );
+  assert.deepEqual(socketServer.events, [
+    {
+      event: "ticket:deleted",
+      room: "project:project-1",
+      payload: {
+        projectId: "project-1",
+        ticket: {
+          id: "ticket-1",
+          title: "Initial triage",
+          description: "Review the incoming issue.",
+          status: "todo",
+          priority: "medium",
+          projectId: "project-1",
+          assigneeId: "user-2",
+          assignee: {
+            id: "user-2",
+            email: "assignee@example.com",
+            name: "Assignee",
+          },
+          createdAt: createDate(1),
+          updatedAt: createDate(1),
+        },
+      },
+    },
+  ]);
 });
 
 test("ticket handlers return 404 for projects outside the current user", async () => {

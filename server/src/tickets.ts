@@ -7,6 +7,12 @@ import {
   type Ticket,
   type User,
 } from "./generated/prisma/client.ts";
+import {
+  emitTicketCreated,
+  emitTicketDeleted,
+  emitTicketUpdated,
+  type BoardSocketServer,
+} from "./socket.ts";
 
 type TicketRequestBody = {
   title?: unknown;
@@ -64,6 +70,10 @@ ticketsRouter.delete("/:ticketId", deleteTicket);
 
 function getPrisma(request: Request): PrismaClient {
   return request.app.locals.prisma as PrismaClient;
+}
+
+function getSocketServer(request: Request): BoardSocketServer | undefined {
+  return request.app.locals.socketServer as BoardSocketServer | undefined;
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -270,7 +280,14 @@ export async function createTicket(
     include: ticketInclude,
   });
 
-  response.status(201).json({ ticket: serializeTicket(ticket) });
+  const serializedTicket = serializeTicket(ticket);
+
+  emitTicketCreated(getSocketServer(request), {
+    projectId: project.id,
+    ticket: serializedTicket,
+  });
+
+  response.status(201).json({ ticket: serializedTicket });
 }
 
 export async function updateTicket(
@@ -362,6 +379,7 @@ export async function updateTicket(
       id: ticketId,
       projectId: project.id,
     },
+    include: ticketInclude,
   });
 
   if (!existingTicket) {
@@ -379,7 +397,14 @@ export async function updateTicket(
     include: ticketInclude,
   });
 
-  response.status(200).json({ ticket: serializeTicket(ticket) });
+  const serializedTicket = serializeTicket(ticket);
+
+  emitTicketUpdated(getSocketServer(request), {
+    projectId: project.id,
+    ticket: serializedTicket,
+  });
+
+  response.status(200).json({ ticket: serializedTicket });
 }
 
 export async function deleteTicket(
@@ -412,6 +437,7 @@ export async function deleteTicket(
       id: ticketId,
       projectId: project.id,
     },
+    include: ticketInclude,
   });
 
   if (!existingTicket) {
@@ -419,8 +445,15 @@ export async function deleteTicket(
     return;
   }
 
+  const serializedTicket = serializeTicket(existingTicket);
+
   await prisma.ticket.delete({
     where: { id: existingTicket.id },
+  });
+
+  emitTicketDeleted(getSocketServer(request), {
+    projectId: project.id,
+    ticket: serializedTicket,
   });
 
   response.status(204).send();
