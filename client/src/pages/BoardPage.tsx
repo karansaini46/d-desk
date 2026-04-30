@@ -10,33 +10,34 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "@/lib/api";
-
-type TicketStatus = "todo" | "in-progress" | "done";
-type TicketPriority = "low" | "medium" | "high";
-
-type Ticket = {
-  id: string;
-  title: string;
-  description: string | null;
-  status: TicketStatus;
-  priority: TicketPriority;
-  projectId: string;
-  assigneeId: string | null;
-  assignee: {
-    id: string;
-    email: string;
-    name: string;
-  } | null;
-  createdAt: string;
-  updatedAt: string;
-};
+import {
+  listTicketsRequest,
+  updateTicketRequest,
+  type Ticket,
+  type TicketPriority,
+  type TicketStatus,
+  type UpdateTicketPayload,
+} from "@/lib/api";
 
 type BoardColumn = {
   status: TicketStatus;
   title: string;
+};
+
+type TicketForm = {
+  title: string;
+  description: string;
+  status: TicketStatus;
+  priority: TicketPriority;
 };
 
 const boardColumns: BoardColumn[] = [
@@ -50,6 +51,8 @@ const validStatuses = new Set<TicketStatus>(
 const statusTitles = new Map(
   boardColumns.map((column) => [column.status, column.title])
 );
+const priorityOptions: TicketPriority[] = ["low", "medium", "high"];
+const saveDebounceMs = 450;
 
 function getTicketsQueryKey(projectId: string) {
   return ["project-tickets", projectId] as const;
@@ -59,27 +62,48 @@ function getDisplayError(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
 
-async function listTickets(projectId: string): Promise<Ticket[]> {
-  const response = await api.get<{ tickets: Ticket[] }>(
-    `/projects/${projectId}/tickets`
-  );
-  return response.data.tickets;
+function getTicketForm(ticket: Ticket): TicketForm {
+  return {
+    title: ticket.title,
+    description: ticket.description ?? "",
+    status: ticket.status,
+    priority: ticket.priority,
+  };
 }
 
-async function updateTicketStatus({
-  projectId,
-  status,
-  ticketId,
-}: {
-  projectId: string;
-  status: TicketStatus;
-  ticketId: string;
-}): Promise<Ticket> {
-  const response = await api.patch<{ ticket: Ticket }>(
-    `/projects/${projectId}/tickets/${ticketId}`,
-    { status }
-  );
-  return response.data.ticket;
+function getTicketPatch(ticket: Ticket, form: TicketForm): UpdateTicketPayload {
+  const patch: UpdateTicketPayload = {};
+  const title = form.title.trim();
+  const description = form.description.trim();
+
+  if (title !== ticket.title) {
+    patch.title = title;
+  }
+
+  if (description !== (ticket.description ?? "")) {
+    patch.description = description || null;
+  }
+
+  if (form.status !== ticket.status) {
+    patch.status = form.status;
+  }
+
+  if (form.priority !== ticket.priority) {
+    patch.priority = form.priority;
+  }
+
+  return patch;
+}
+
+function hasPatchValues(payload: UpdateTicketPayload): boolean {
+  return Object.keys(payload).length > 0;
+}
+
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
 }
 
 function groupTicketsByStatus(tickets: Ticket[]) {
@@ -100,9 +124,11 @@ function groupTicketsByStatus(tickets: Ticket[]) {
 
 function TicketCard({
   isDragging,
+  onOpen,
   ticket,
 }: {
   isDragging: boolean;
+  onOpen: (ticketId: string) => void;
   ticket: Ticket;
 }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
@@ -117,11 +143,20 @@ function TicketCard({
 
   return (
     <article
-      className={`touch-none rounded-lg border border-slate-700 bg-slate-900 p-4 shadow-lg shadow-slate-950/20 transition ${
+      className={`touch-none rounded-lg border border-slate-700 bg-slate-900 p-4 text-left shadow-lg shadow-slate-950/20 transition hover:border-teal-400/80 focus:outline-none focus:ring-2 focus:ring-teal-300 ${
         isDragging ? "z-10 opacity-80 ring-2 ring-teal-300" : ""
       }`}
+      onClick={() => onOpen(ticket.id)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen(ticket.id);
+        }
+      }}
       ref={setNodeRef}
+      role="button"
       style={style}
+      tabIndex={0}
       {...listeners}
       {...attributes}
     >
@@ -153,10 +188,12 @@ function TicketCard({
 function BoardColumnView({
   activeTicketId,
   column,
+  onOpenTicket,
   tickets,
 }: {
   activeTicketId: string | null;
   column: BoardColumn;
+  onOpenTicket: (ticketId: string) => void;
   tickets: Ticket[];
 }) {
   const { isOver, setNodeRef } = useDroppable({ id: column.status });
@@ -183,6 +220,7 @@ function BoardColumnView({
             <TicketCard
               isDragging={activeTicketId === ticket.id}
               key={ticket.id}
+              onOpen={onOpenTicket}
               ticket={ticket}
             />
           ))
@@ -196,12 +234,266 @@ function BoardColumnView({
   );
 }
 
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2">
+      <dt className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
+        {label}
+      </dt>
+      <dd className="mt-1 break-words text-sm text-slate-200">{value}</dd>
+    </div>
+  );
+}
+
+function TicketDetailPanel({
+  isSaving,
+  onClose,
+  onSave,
+  ticket,
+}: {
+  isSaving: boolean;
+  onClose: () => void;
+  onSave: (ticketId: string, payload: UpdateTicketPayload) => void;
+  ticket: Ticket;
+}) {
+  const [form, setForm] = useState<TicketForm>(() => getTicketForm(ticket));
+  const [hasPendingChanges, setHasPendingChanges] = useState(false);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ticketIdRef = useRef(ticket.id);
+
+  const clearPendingSave = useCallback(() => {
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+  }, []);
+
+  const currentPatch = useMemo(
+    () => getTicketPatch(ticket, form),
+    [form, ticket]
+  );
+  const hasUnsavedChanges =
+    hasPendingChanges || hasPatchValues(currentPatch) || isSaving;
+
+  const requestClose = useCallback(() => {
+    if (
+      hasUnsavedChanges &&
+      !window.confirm("Discard unsaved ticket changes?")
+    ) {
+      return;
+    }
+
+    clearPendingSave();
+    onClose();
+  }, [clearPendingSave, hasUnsavedChanges, onClose]);
+
+  const scheduleSave = useCallback(() => {
+    clearPendingSave();
+
+    if (!form.title.trim()) {
+      setHasPendingChanges(true);
+      return;
+    }
+
+    const payload = getTicketPatch(ticket, form);
+
+    if (!hasPatchValues(payload)) {
+      setHasPendingChanges(false);
+      return;
+    }
+
+    setHasPendingChanges(true);
+    saveTimeoutRef.current = setTimeout(() => {
+      saveTimeoutRef.current = null;
+      onSave(ticket.id, payload);
+    }, saveDebounceMs);
+  }, [clearPendingSave, form, onSave, ticket]);
+
+  useEffect(() => {
+    if (ticketIdRef.current !== ticket.id) {
+      ticketIdRef.current = ticket.id;
+      setForm(getTicketForm(ticket));
+      setHasPendingChanges(false);
+      clearPendingSave();
+    }
+  }, [clearPendingSave, ticket]);
+
+  useEffect(() => {
+    if (!isSaving && !saveTimeoutRef.current) {
+      setHasPendingChanges(hasPatchValues(getTicketPatch(ticket, form)));
+    }
+  }, [form, isSaving, ticket]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        requestClose();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      clearPendingSave();
+    };
+  }, [clearPendingSave, requestClose]);
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/70">
+      <button
+        aria-label="Close ticket details"
+        className="hidden flex-1 cursor-default sm:block"
+        onClick={requestClose}
+        type="button"
+      />
+
+      <aside
+        aria-label="Ticket details"
+        className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 shadow-2xl shadow-slate-950 sm:w-[32rem]"
+      >
+        <header className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-teal-300">
+              Ticket
+            </p>
+            <h2 className="mt-2 text-xl font-bold leading-tight text-white">
+              Details
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-slate-400">
+              {isSaving ? "Saving..." : hasUnsavedChanges ? "Unsaved" : "Saved"}
+            </span>
+            <button
+              className="rounded-md border border-slate-700 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-teal-300 hover:text-teal-200"
+              onClick={requestClose}
+              type="button"
+            >
+              Close
+            </button>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-5 py-5">
+          <div className="space-y-5">
+            <label className="block">
+              <span className="text-sm font-semibold text-slate-200">
+                Title
+              </span>
+              <input
+                className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-base text-white outline-none transition focus:border-teal-300"
+                onBlur={scheduleSave}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    title: event.target.value,
+                  }))
+                }
+                value={form.title}
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-sm font-semibold text-slate-200">
+                Description
+              </span>
+              <textarea
+                className="mt-2 min-h-40 w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm leading-6 text-white outline-none transition focus:border-teal-300"
+                onBlur={scheduleSave}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    description: event.target.value,
+                  }))
+                }
+                value={form.description}
+              />
+            </label>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block">
+                <span className="text-sm font-semibold text-slate-200">
+                  Status
+                </span>
+                <select
+                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none transition focus:border-teal-300"
+                  onBlur={scheduleSave}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      status: event.target.value as TicketStatus,
+                    }))
+                  }
+                  value={form.status}
+                >
+                  {boardColumns.map((column) => (
+                    <option key={column.status} value={column.status}>
+                      {column.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-sm font-semibold text-slate-200">
+                  Priority
+                </span>
+                <select
+                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm capitalize text-white outline-none transition focus:border-teal-300"
+                  onBlur={scheduleSave}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      priority: event.target.value as TicketPriority,
+                    }))
+                  }
+                  value={form.priority}
+                >
+                  {priorityOptions.map((priority) => (
+                    <option key={priority} value={priority}>
+                      {priority}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <dl className="grid gap-3">
+              <DetailRow label="Ticket ID" value={ticket.id} />
+              <DetailRow label="Project ID" value={ticket.projectId} />
+              <DetailRow
+                label="Assignee ID"
+                value={ticket.assigneeId ?? "None"}
+              />
+              <DetailRow
+                label="Assignee"
+                value={
+                  ticket.assignee
+                    ? `${ticket.assignee.name} (${ticket.assignee.email})`
+                    : "Unassigned"
+                }
+              />
+              <DetailRow label="Created" value={formatDate(ticket.createdAt)} />
+              <DetailRow label="Updated" value={formatDate(ticket.updatedAt)} />
+            </dl>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
 export function BoardPage() {
   const { id } = useParams();
   const projectId = id ?? "";
   const queryClient = useQueryClient();
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const didDragRef = useRef(false);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
@@ -209,26 +501,26 @@ export function BoardPage() {
 
   const ticketsQuery = useQuery({
     queryKey,
-    queryFn: () => listTickets(projectId),
+    queryFn: () => listTicketsRequest(projectId),
     enabled: projectId.length > 0,
   });
 
-  const updateStatusMutation = useMutation<
+  const updateTicketMutation = useMutation<
     Ticket,
     Error,
-    { status: TicketStatus; ticketId: string },
+    { payload: UpdateTicketPayload; ticketId: string },
     { previousTickets?: Ticket[] }
   >({
-    mutationFn: ({ status, ticketId }) =>
-      updateTicketStatus({ projectId, ticketId, status }),
-    onMutate: async ({ status, ticketId }) => {
+    mutationFn: ({ payload, ticketId }) =>
+      updateTicketRequest({ projectId, ticketId, payload }),
+    onMutate: async ({ payload, ticketId }) => {
       setMutationError(null);
       await queryClient.cancelQueries({ queryKey });
       const previousTickets = queryClient.getQueryData<Ticket[]>(queryKey);
 
       queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
         currentTickets.map((ticket) =>
-          ticket.id === ticketId ? { ...ticket, status } : ticket
+          ticket.id === ticketId ? { ...ticket, ...payload } : ticket
         )
       );
 
@@ -257,13 +549,21 @@ export function BoardPage() {
     () => groupTicketsByStatus(tickets),
     [tickets]
   );
+  const selectedTicket = useMemo(
+    () => tickets.find((ticket) => ticket.id === selectedTicketId) ?? null,
+    [selectedTicketId, tickets]
+  );
 
   const handleDragStart = (event: DragStartEvent) => {
+    didDragRef.current = true;
     setActiveTicketId(String(event.active.id));
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveTicketId(null);
+    window.setTimeout(() => {
+      didDragRef.current = false;
+    }, 0);
 
     const ticketId = String(event.active.id);
     const nextStatus = String(event.over?.id ?? "") as TicketStatus;
@@ -277,8 +577,26 @@ export function BoardPage() {
       return;
     }
 
-    updateStatusMutation.mutate({ ticketId, status: nextStatus });
+    updateTicketMutation.mutate({
+      ticketId,
+      payload: { status: nextStatus },
+    });
   };
+
+  const handleOpenTicket = (ticketId: string) => {
+    if (didDragRef.current) {
+      return;
+    }
+
+    setSelectedTicketId(ticketId);
+  };
+
+  const handleSaveTicket = useCallback(
+    (ticketId: string, payload: UpdateTicketPayload) => {
+      updateTicketMutation.mutate({ ticketId, payload });
+    },
+    [updateTicketMutation]
+  );
 
   return (
     <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-50 sm:px-6 lg:px-8">
@@ -332,6 +650,7 @@ export function BoardPage() {
                     activeTicketId={activeTicketId}
                     column={column}
                     key={column.status}
+                    onOpenTicket={handleOpenTicket}
                     tickets={ticketsByStatus[column.status]}
                   />
                 ))}
@@ -340,6 +659,15 @@ export function BoardPage() {
           </DndContext>
         ) : null}
       </section>
+
+      {selectedTicket ? (
+        <TicketDetailPanel
+          isSaving={updateTicketMutation.isPending}
+          onClose={() => setSelectedTicketId(null)}
+          onSave={handleSaveTicket}
+          ticket={selectedTicket}
+        />
+      ) : null}
     </main>
   );
 }
