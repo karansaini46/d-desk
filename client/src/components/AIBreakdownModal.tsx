@@ -8,20 +8,20 @@ import {
 } from "react";
 import {
   breakdownTaskRequest,
-  createTicketRequest,
+  createTicketsBulkRequest,
   type TaskBreakdownItem,
-  type Ticket,
   type TicketPriority,
 } from "@/lib/api";
 
 type AIBreakdownModalProps = {
   disabled?: boolean;
-  onTicketsCreated: (tickets: Ticket[]) => void;
   projectId: string;
 };
 
 const characterLimit = 150;
 const cooldownMs = 10_000;
+const bulkCreateFailureMessage =
+  "Some tickets could not be created — please try again.";
 
 const priorityStyles: Record<TicketPriority, string> = {
   low: "border-emerald-500/40 bg-emerald-500/10 text-emerald-200",
@@ -31,14 +31,6 @@ const priorityStyles: Record<TicketPriority, string> = {
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
-}
-
-function formatTicketDescription(task: TaskBreakdownItem): string {
-  const criteria = task.acceptanceCriteria
-    .map((criterion) => `- ${criterion}`)
-    .join("\n");
-
-  return `${task.description}\n\nAcceptance criteria:\n${criteria}`;
 }
 
 function getCooldownSeconds(cooldownUntil: number | null): number {
@@ -51,7 +43,6 @@ function getCooldownSeconds(cooldownUntil: number | null): number {
 
 export function AIBreakdownModal({
   disabled = false,
-  onTicketsCreated,
   projectId,
 }: AIBreakdownModalProps) {
   const [cooldownRemaining, setCooldownRemaining] = useState(0);
@@ -66,6 +57,7 @@ export function AIBreakdownModal({
   const [tasks, setTasks] = useState<TaskBreakdownItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const breakdownControllerRef = useRef<AbortController | null>(null);
+  const createRequestPendingRef = useRef(false);
   const toastTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(
     null
   );
@@ -218,31 +210,29 @@ export function AIBreakdownModal({
   };
 
   const handleCreateTickets = async () => {
-    if (selectedTasks.length === 0 || isCreating) {
+    if (selectedTasks.length === 0 || createRequestPendingRef.current) {
       return;
     }
 
+    createRequestPendingRef.current = true;
     setIsCreating(true);
 
     try {
-      const createdTickets = await Promise.all(
-        selectedTasks.map((task) =>
-          createTicketRequest({
-            projectId,
-            payload: {
-              title: task.title,
-              description: formatTicketDescription(task),
-              priority: task.priority,
-              status: "todo",
-            },
-          })
-        )
-      );
+      await createTicketsBulkRequest({
+        projectId,
+        payload: selectedTasks.map((task) => ({
+          title: task.title,
+          description: task.description,
+          priority: task.priority,
+          acceptanceCriteria: task.acceptanceCriteria,
+        })),
+      });
 
-      onTicketsCreated(createdTickets);
       closeModal();
-    } catch (error) {
-      showErrorToast(getErrorMessage(error, "Unable to create tickets."));
+    } catch {
+      showErrorToast(bulkCreateFailureMessage);
+    } finally {
+      createRequestPendingRef.current = false;
       setIsCreating(false);
     }
   };
@@ -433,7 +423,7 @@ export function AIBreakdownModal({
                 Cancel
               </button>
               <button
-                className="rounded-md bg-teal-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+                className="inline-flex items-center justify-center gap-2 rounded-md bg-teal-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
                 disabled={
                   selectedTasks.length === 0 ||
                   tasks.length === 0 ||
@@ -443,7 +433,17 @@ export function AIBreakdownModal({
                 onClick={handleCreateTickets}
                 type="button"
               >
-                {isCreating ? "Creating..." : "Create tickets"}
+                {isCreating ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"
+                    />
+                    Creating...
+                  </>
+                ) : (
+                  "Create tickets"
+                )}
               </button>
             </footer>
           </div>

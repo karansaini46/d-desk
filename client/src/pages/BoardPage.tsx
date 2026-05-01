@@ -698,19 +698,6 @@ export function BoardPage() {
     [updateTicketMutation]
   );
 
-  const handleTicketsCreated = useCallback(
-    (createdTickets: Ticket[]) => {
-      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
-        createdTickets.reduce<Ticket[]>(
-          (nextTickets, ticket) => upsertTicket(nextTickets, ticket),
-          currentTickets
-        )
-      );
-      void queryClient.invalidateQueries({ queryKey });
-    },
-    [queryClient, queryKey]
-  );
-
   return (
     <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-50 sm:px-6 lg:px-8">
       <section className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-7xl flex-col gap-6">
@@ -724,11 +711,7 @@ export function BoardPage() {
             </h1>
           </div>
           <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-            <AIBreakdownModal
-              disabled={!projectId}
-              onTicketsCreated={handleTicketsCreated}
-              projectId={projectId}
-            />
+            <AIBreakdownModal disabled={!projectId} projectId={projectId} />
             <Link
               className="w-full rounded-md border border-slate-700 px-4 py-2.5 text-center font-medium text-slate-100 transition hover:border-teal-300 hover:text-teal-200 sm:w-auto"
               to="/dashboard"

@@ -78,6 +78,13 @@ export type TaskBreakdownItem = {
   acceptanceCriteria: string[];
 };
 
+export type CreateTicketsBulkPayload = {
+  title: string;
+  description: string;
+  priority: TicketPriority;
+  acceptanceCriteria: string[];
+};
+
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retry?: boolean;
 };
@@ -261,6 +268,29 @@ export async function createTicketRequest({
     return response.data.ticket;
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to create ticket."));
+  }
+}
+
+export async function createTicketsBulkRequest({
+  projectId,
+  payload,
+}: {
+  projectId: string;
+  payload: CreateTicketsBulkPayload[];
+}): Promise<Ticket[]> {
+  try {
+    const response = await api.post<{ tickets: Ticket[] }>(
+      `/projects/${projectId}/tickets/bulk`,
+      payload
+    );
+    return response.data.tickets;
+  } catch (error) {
+    throw new ApiError(
+      getErrorMessage(
+        error,
+        "Some tickets could not be created — please try again."
+      )
+    );
   }
 }
 

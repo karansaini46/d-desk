@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "./auth-middleware.ts";
 import {
   TicketPriority,
   TicketStatus,
+  type Prisma,
   type PrismaClient,
   type Ticket,
   type User,
@@ -20,6 +22,17 @@ type TicketRequestBody = {
   status?: unknown;
   priority?: unknown;
   assigneeId?: unknown;
+};
+
+type BulkTicketRequestBody = {
+  title?: unknown;
+  description?: unknown;
+  priority?: unknown;
+  acceptanceCriteria?: unknown;
+};
+
+type BulkTicketCreateData = Prisma.TicketCreateManyInput & {
+  id: string;
 };
 
 type TicketWithAssignee = Ticket & {
@@ -50,6 +63,9 @@ const priorityByModel = {
   [TicketPriority.HIGH]: "high",
 } as const;
 
+const bulkCreateFailureMessage =
+  "Some tickets could not be created — please try again.";
+
 const ticketInclude = {
   assignee: {
     select: {
@@ -64,6 +80,7 @@ const ticketsRouter = Router({ mergeParams: true });
 
 ticketsRouter.use(requireAuth);
 ticketsRouter.get("/", listTickets);
+ticketsRouter.post("/bulk", createTicketsBulk);
 ticketsRouter.post("/", createTicket);
 ticketsRouter.patch("/:ticketId", updateTicket);
 ticketsRouter.delete("/:ticketId", deleteTicket);
@@ -85,6 +102,12 @@ function isNullableString(value: unknown): value is string | null | undefined {
     value === undefined ||
     value === null ||
     (typeof value === "string" && value.trim().length > 0)
+  );
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === "string")
   );
 }
 
@@ -139,6 +162,10 @@ function sendUnauthorized(response: Response): void {
   response.status(401).json({ error: "Unauthorized." });
 }
 
+function sendCreateFailure(response: Response): void {
+  response.status(500).json({ error: bulkCreateFailureMessage });
+}
+
 async function findOwnedProject(
   prisma: PrismaClient,
   projectId: string,
@@ -171,6 +198,28 @@ async function validateAssigneeId(
   }
 
   return true;
+}
+
+function formatTicketDescription(
+  description: string,
+  acceptanceCriteria: string[]
+): string | null {
+  const trimmedDescription = description.trim();
+  const criteria = acceptanceCriteria
+    .map((criterion) => criterion.trim())
+    .filter(Boolean);
+
+  if (criteria.length === 0) {
+    return trimmedDescription || null;
+  }
+
+  const criteriaList = criteria.map((criterion) => `- ${criterion}`).join("\n");
+
+  if (!trimmedDescription) {
+    return `Acceptance criteria:\n${criteriaList}`;
+  }
+
+  return `${trimmedDescription}\n\nAcceptance criteria:\n${criteriaList}`;
 }
 
 export async function listTickets(
@@ -288,6 +337,132 @@ export async function createTicket(
   });
 
   response.status(201).json({ ticket: serializedTicket });
+}
+
+export async function createTicketsBulk(
+  request: Request,
+  response: Response
+): Promise<void> {
+  if (!request.user) {
+    sendUnauthorized(response);
+    return;
+  }
+
+  if (!Array.isArray(request.body)) {
+    sendBadRequest(response, "tickets must be an array.");
+    return;
+  }
+
+  if (request.body.length === 0) {
+    sendBadRequest(response, "tickets must include at least one item.");
+    return;
+  }
+
+  const prisma = getPrisma(request);
+  const projectId = getRouteParam(request.params.id);
+
+  if (!projectId) {
+    sendNotFound(response);
+    return;
+  }
+
+  const project = await findOwnedProject(prisma, projectId, request.user.id);
+
+  if (!project) {
+    sendNotFound(response);
+    return;
+  }
+
+  const ticketData: BulkTicketCreateData[] = [];
+
+  for (const ticketBody of request.body as BulkTicketRequestBody[]) {
+    if (!ticketBody || typeof ticketBody !== "object") {
+      sendBadRequest(response, "each ticket must be an object.");
+      return;
+    }
+
+    if (!isNonEmptyString(ticketBody.title)) {
+      sendBadRequest(response, "title is required.");
+      return;
+    }
+
+    if (typeof ticketBody.description !== "string") {
+      sendBadRequest(response, "description must be a string.");
+      return;
+    }
+
+    const priority = parsePriority(ticketBody.priority);
+    if (!priority) {
+      sendBadRequest(response, "priority must be one of: low, medium, high.");
+      return;
+    }
+
+    if (!isStringArray(ticketBody.acceptanceCriteria)) {
+      sendBadRequest(
+        response,
+        "acceptanceCriteria must be an array of strings."
+      );
+      return;
+    }
+
+    ticketData.push({
+      id: randomUUID(),
+      title: ticketBody.title.trim(),
+      description: formatTicketDescription(
+        ticketBody.description,
+        ticketBody.acceptanceCriteria
+      ),
+      status: TicketStatus.TODO,
+      priority,
+      projectId: project.id,
+      assigneeId: null,
+    });
+  }
+
+  const ticketIds = ticketData.map((ticket) => ticket.id);
+  let serializedTickets: ReturnType<typeof serializeTicket>[];
+
+  try {
+    const createResult = await prisma.ticket.createMany({
+      data: ticketData,
+    });
+    const createdTickets = await prisma.ticket.findMany({
+      where: {
+        id: { in: ticketIds },
+        projectId: project.id,
+      },
+      include: ticketInclude,
+    });
+    const ticketsById = new Map(
+      createdTickets.map((ticket) => [ticket.id, serializeTicket(ticket)])
+    );
+
+    serializedTickets = ticketIds.flatMap((ticketId) => {
+      const ticket = ticketsById.get(ticketId);
+
+      return ticket ? [ticket] : [];
+    });
+
+    if (
+      createResult.count !== ticketData.length ||
+      serializedTickets.length !== ticketData.length
+    ) {
+      sendCreateFailure(response);
+      return;
+    }
+  } catch {
+    sendCreateFailure(response);
+    return;
+  }
+
+  for (const ticket of serializedTickets) {
+    emitTicketCreated(getSocketServer(request), {
+      projectId: project.id,
+      ticket,
+    });
+  }
+
+  response.status(201).json({ tickets: serializedTickets });
 }
 
 export async function updateTicket(

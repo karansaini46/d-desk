@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   createTicket,
+  createTicketsBulk,
   deleteTicket,
   listTickets,
   updateTicket,
@@ -69,6 +70,7 @@ function createPrismaStub() {
       updatedAt: createDate(2),
     },
   ];
+  const createManyCalls = [];
 
   function attachAssignee(ticket) {
     const assignee = users.find((user) => user.id === ticket.assigneeId);
@@ -99,7 +101,17 @@ function createPrismaStub() {
     ticket: {
       async findMany({ where }) {
         return tickets
-          .filter((ticket) => ticket.projectId === where.projectId)
+          .filter((ticket) => {
+            if (where.projectId && ticket.projectId !== where.projectId) {
+              return false;
+            }
+
+            if (where.id?.in && !where.id.in.includes(ticket.id)) {
+              return false;
+            }
+
+            return true;
+          })
           .sort((left, right) => left.createdAt - right.createdAt)
           .map(attachAssignee);
       },
@@ -128,6 +140,27 @@ function createPrismaStub() {
 
         return attachAssignee(ticket);
       },
+      async createMany({ data }) {
+        const nextTickets = Array.isArray(data) ? data : [data];
+
+        createManyCalls.push(nextTickets);
+
+        nextTickets.forEach((item, index) => {
+          tickets.push({
+            id: item.id,
+            title: item.title,
+            description: item.description ?? null,
+            status: item.status ?? "TODO",
+            priority: item.priority ?? "MEDIUM",
+            projectId: item.projectId,
+            assigneeId: item.assigneeId ?? null,
+            createdAt: createDate(10 + index),
+            updatedAt: createDate(10 + index),
+          });
+        });
+
+        return { count: nextTickets.length };
+      },
       async update({ where, data }) {
         const ticket = tickets.find((item) => item.id === where.id);
         Object.assign(ticket, data, { updatedAt: createDate(4) });
@@ -149,6 +182,7 @@ function createPrismaStub() {
   };
 
   return {
+    createManyCalls,
     prisma,
     tickets,
   };
@@ -282,6 +316,151 @@ test("POST /projects/:id/tickets creates a ticket with status, priority, and ass
       },
     },
   ]);
+});
+
+test("POST /projects/:id/tickets/bulk creates tickets in one batch and emits events", async () => {
+  const { createManyCalls, prisma } = createPrismaStub();
+  const socketServer = createMockSocketServer();
+  const request = createMockRequest({
+    prisma,
+    socketServer,
+    body: [
+      {
+        title: " Draft billing notice ",
+        description: "Prepare customer-facing copy.",
+        priority: "high",
+        acceptanceCriteria: [
+          "Notice explains the balance",
+          "Review is requested before sending",
+        ],
+      },
+      {
+        title: "Confirm account owner",
+        description: "Check the account contact details.",
+        priority: "low",
+        acceptanceCriteria: ["Owner email is verified"],
+      },
+    ],
+  });
+  const response = createMockResponse();
+
+  await createTicketsBulk(request, response);
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.tickets.length, 2);
+  assert.equal(createManyCalls.length, 1);
+  assert.equal(createManyCalls[0].length, 2);
+  assert.equal(createManyCalls[0][0].title, "Draft billing notice");
+  assert.equal(createManyCalls[0][0].status, "TODO");
+  assert.equal(createManyCalls[0][0].priority, "HIGH");
+  assert.equal(createManyCalls[0][0].projectId, "project-1");
+  assert.equal(createManyCalls[0][0].assigneeId, null);
+  assert.equal(
+    createManyCalls[0][0].description,
+    [
+      "Prepare customer-facing copy.",
+      "",
+      "Acceptance criteria:",
+      "- Notice explains the balance",
+      "- Review is requested before sending",
+    ].join("\n")
+  );
+  assert.equal(response.body.tickets[0].title, "Draft billing notice");
+  assert.equal(response.body.tickets[0].status, "todo");
+  assert.equal(response.body.tickets[0].priority, "high");
+  assert.equal(response.body.tickets[1].title, "Confirm account owner");
+  assert.deepEqual(socketServer.events, [
+    {
+      event: "ticket:created",
+      room: "project:project-1",
+      payload: {
+        projectId: "project-1",
+        ticket: response.body.tickets[0],
+      },
+    },
+    {
+      event: "ticket:created",
+      room: "project:project-1",
+      payload: {
+        projectId: "project-1",
+        ticket: response.body.tickets[1],
+      },
+    },
+  ]);
+});
+
+test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", async () => {
+  const invalidCases = [
+    {
+      body: {},
+      error: "tickets must be an array.",
+    },
+    {
+      body: [],
+      error: "tickets must include at least one item.",
+    },
+    {
+      body: [
+        {
+          title: "",
+          description: "Prepare customer-facing copy.",
+          priority: "high",
+          acceptanceCriteria: [],
+        },
+      ],
+      error: "title is required.",
+    },
+    {
+      body: [
+        {
+          title: "Draft billing notice",
+          description: null,
+          priority: "high",
+          acceptanceCriteria: [],
+        },
+      ],
+      error: "description must be a string.",
+    },
+    {
+      body: [
+        {
+          title: "Draft billing notice",
+          description: "Prepare customer-facing copy.",
+          priority: "urgent",
+          acceptanceCriteria: [],
+        },
+      ],
+      error: "priority must be one of: low, medium, high.",
+    },
+    {
+      body: [
+        {
+          title: "Draft billing notice",
+          description: "Prepare customer-facing copy.",
+          priority: "high",
+          acceptanceCriteria: [123],
+        },
+      ],
+      error: "acceptanceCriteria must be an array of strings.",
+    },
+  ];
+
+  for (const invalidCase of invalidCases) {
+    const { createManyCalls, prisma } = createPrismaStub();
+    const response = createMockResponse();
+
+    await createTicketsBulk(
+      createMockRequest({
+        prisma,
+        body: invalidCase.body,
+      }),
+      response
+    );
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.body.error, invalidCase.error);
+    assert.equal(createManyCalls.length, 0);
+  }
 });
 
 test("POST /projects/:id/tickets rejects invalid status and priority", async () => {
