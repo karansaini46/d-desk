@@ -175,6 +175,12 @@ async function joinProject(socket, projectId) {
   });
 }
 
+async function leaveProject(socket, projectId) {
+  return new Promise((resolve) => {
+    socket.emit("project:leave", { projectId }, resolve);
+  });
+}
+
 async function waitForSocketEvent(socket, event) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -314,6 +320,64 @@ test("socket connection joins an owned project room", async () => {
     const payload = await joinProject(socket, project.id);
 
     assert.deepEqual(payload, { ok: true });
+  } finally {
+    socket.close();
+    await server.close();
+  }
+});
+
+test("socket connection leaves a project room cleanly", async () => {
+  const { prisma } = createPrismaStub();
+  const user = await prisma.user.create({
+    data: {
+      email: "leave@example.com",
+      name: "Leave Example",
+      passwordHash: "hashed-password",
+    },
+  });
+  const project = await prisma.project.create({
+    data: {
+      name: "Workspace",
+      ownerId: user.id,
+    },
+  });
+  const token = createAccessToken(user);
+  const server = await startServer(prisma);
+  const socket = connect(server.url, {
+    auth: { token },
+  });
+  let receivedEvent = false;
+
+  socket.on("ticket:created", () => {
+    receivedEvent = true;
+  });
+
+  try {
+    await waitForConnection(socket);
+    assert.deepEqual(await joinProject(socket, project.id), { ok: true });
+    assert.deepEqual(await leaveProject(socket, project.id), { ok: true });
+
+    emitTicketCreated(server.socketServer, {
+      projectId: project.id,
+      ticket: {
+        id: "ticket-leave",
+        title: "Confirm cleanup",
+        description: null,
+        status: "todo",
+        priority: "low",
+        projectId: project.id,
+        assigneeId: null,
+        assignee: null,
+        createdAt: new Date("2026-04-29T12:00:00.000Z"),
+        updatedAt: new Date("2026-04-29T12:00:00.000Z"),
+      },
+    });
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    assert.equal(receivedEvent, false);
   } finally {
     socket.close();
     await server.close();

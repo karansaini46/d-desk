@@ -41,6 +41,10 @@ type ClientToServerEvents = {
     payload: { projectId: string },
     acknowledge?: (payload: { ok: boolean; error?: string }) => void
   ) => void;
+  "project:leave": (
+    payload: { projectId: string },
+    acknowledge?: (payload: { ok: boolean; error?: string }) => void
+  ) => void;
 };
 
 type SocketData = {
@@ -200,6 +204,16 @@ export function createSocketServer(
       }
 
       await socket.join(getProjectRoom(projectId));
+      acknowledge?.({ ok: true });
+    });
+
+    socket.on("project:leave", async ({ projectId }, acknowledge) => {
+      if (!projectId?.trim()) {
+        acknowledge?.({ ok: false, error: "Project is required." });
+        return;
+      }
+
+      await socket.leave(getProjectRoom(projectId));
       acknowledge?.({ ok: true });
     });
   });

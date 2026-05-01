@@ -27,6 +27,11 @@ import {
   type TicketStatus,
   type UpdateTicketPayload,
 } from "@/lib/api";
+import {
+  ensureSocketConnection,
+  joinProjectRoom,
+  leaveProjectRoom,
+} from "@/lib/socket";
 
 type BoardColumn = {
   status: TicketStatus;
@@ -56,6 +61,20 @@ const saveDebounceMs = 450;
 
 function getTicketsQueryKey(projectId: string) {
   return ["project-tickets", projectId] as const;
+}
+
+function upsertTicket(tickets: Ticket[], nextTicket: Ticket): Ticket[] {
+  const ticketIndex = tickets.findIndex(
+    (ticket) => ticket.id === nextTicket.id
+  );
+
+  if (ticketIndex === -1) {
+    return [...tickets, nextTicket];
+  }
+
+  return tickets.map((ticket) =>
+    ticket.id === nextTicket.id ? nextTicket : ticket
+  );
 }
 
 function getDisplayError(error: unknown): string {
@@ -497,13 +516,95 @@ export function BoardPage() {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
-  const queryKey = getTicketsQueryKey(projectId);
+  const queryKey = useMemo(() => getTicketsQueryKey(projectId), [projectId]);
 
   const ticketsQuery = useQuery({
     queryKey,
     queryFn: () => listTicketsRequest(projectId),
     enabled: projectId.length > 0,
   });
+
+  useEffect(() => {
+    if (!projectId) {
+      return;
+    }
+
+    const socket = ensureSocketConnection();
+
+    if (!socket) {
+      return;
+    }
+
+    const handleTicketCreated = (payload: {
+      projectId: string;
+      ticket: Ticket;
+    }) => {
+      if (payload.projectId !== projectId) {
+        return;
+      }
+
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        upsertTicket(currentTickets, payload.ticket)
+      );
+    };
+
+    const handleTicketUpdated = (payload: {
+      projectId: string;
+      ticket: Ticket;
+    }) => {
+      if (payload.projectId !== projectId) {
+        return;
+      }
+
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        upsertTicket(currentTickets, payload.ticket)
+      );
+    };
+
+    const handleTicketDeleted = (payload: {
+      projectId: string;
+      ticketId: string;
+    }) => {
+      if (payload.projectId !== projectId) {
+        return;
+      }
+
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        currentTickets.filter((ticket) => ticket.id !== payload.ticketId)
+      );
+      setSelectedTicketId((currentTicketId) =>
+        currentTicketId === payload.ticketId ? null : currentTicketId
+      );
+    };
+
+    socket.on("ticket:created", handleTicketCreated);
+    socket.on("ticket:updated", handleTicketUpdated);
+    socket.on("ticket:deleted", handleTicketDeleted);
+
+    const handleConnect = () => {
+      joinProjectRoom(projectId, (payload) => {
+        if (!payload.ok) {
+          setMutationError(payload.error ?? "Unable to join project updates.");
+        }
+      });
+    };
+
+    socket.on("connect", handleConnect);
+
+    joinProjectRoom(projectId, (payload) => {
+      if (!payload.ok) {
+        setMutationError(payload.error ?? "Unable to join project updates.");
+      }
+    });
+
+    return () => {
+      leaveProjectRoom(projectId);
+      socket.off("connect", handleConnect);
+      socket.off("ticket:created", handleTicketCreated);
+      socket.off("ticket:updated", handleTicketUpdated);
+      socket.off("ticket:deleted", handleTicketDeleted);
+    };
+  }, [projectId, queryClient, queryKey]);
 
   const updateTicketMutation = useMutation<
     Ticket,
@@ -534,9 +635,7 @@ export function BoardPage() {
     },
     onSuccess: (updatedTicket) => {
       queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
-        currentTickets.map((ticket) =>
-          ticket.id === updatedTicket.id ? updatedTicket : ticket
-        )
+        upsertTicket(currentTickets, updatedTicket)
       );
     },
     onSettled: () => {
