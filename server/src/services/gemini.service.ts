@@ -44,7 +44,7 @@ export async function breakdownTask(
   description: string
 ): Promise<TaskBreakdown> {
   const client = new GoogleGenerativeAI(getRequiredEnv("GEMINI_API_KEY"));
-  const model = client.getGenerativeModel({ model: "gemini-1.5-flash" });
+  const model = client.getGenerativeModel({ model: "gemini-2.5-flash" });
   const prompt = [
     "Return only a valid JSON array.",
     "Create 3 to 5 sub-tasks for this task description.",
