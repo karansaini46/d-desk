@@ -1,11 +1,8 @@
 import { Router, type Request, type Response } from "express";
+import { z } from "zod";
 import { requireAuth } from "./auth-middleware.ts";
 import type { PrismaClient, Project } from "./generated/prisma/client.ts";
-
-type ProjectRequestBody = {
-  name?: unknown;
-  description?: unknown;
-};
+import { validateBody } from "./middleware/validate-body.ts";
 
 type ProjectWithCount = Project & {
   _count: {
@@ -13,18 +10,21 @@ type ProjectWithCount = Project & {
   };
 };
 
+const projectBodySchema = z.object({
+  name: z.string("name is required.").trim().min(1, "name is required."),
+  description: z.string("description must be a string.").optional(),
+});
+
+type ProjectRequestBody = z.infer<typeof projectBodySchema>;
+
 const projectsRouter = Router();
 
 projectsRouter.use(requireAuth);
 projectsRouter.get("/", listProjects);
-projectsRouter.post("/", createProject);
+projectsRouter.post("/", validateBody(projectBodySchema), createProject);
 
 function getPrisma(request: Request): PrismaClient {
   return request.app.locals.prisma as PrismaClient;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
 }
 
 function serializeProject(project: ProjectWithCount) {
@@ -35,10 +35,6 @@ function serializeProject(project: ProjectWithCount) {
     ticketCount: project._count.tickets,
     updatedAt: project.updatedAt,
   };
-}
-
-function sendBadRequest(response: Response, error: string): void {
-  response.status(400).json({ error });
 }
 
 function sendConflict(response: Response): void {
@@ -85,17 +81,6 @@ export async function createProject(
   }
 
   const body = request.body as ProjectRequestBody;
-
-  if (!isNonEmptyString(body?.name)) {
-    sendBadRequest(response, "name is required.");
-    return;
-  }
-
-  if (body.description !== undefined && typeof body.description !== "string") {
-    sendBadRequest(response, "description must be a string.");
-    return;
-  }
-
   const prisma = getPrisma(request);
   const name = body.name.trim();
   const description = body.description?.trim() || null;

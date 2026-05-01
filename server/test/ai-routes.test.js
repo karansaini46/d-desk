@@ -151,7 +151,12 @@ test("POST /ai/breakdown validates the description", async () => {
     const body = await response.json();
 
     assert.equal(response.status, 400);
-    assert.equal(body.error, "description is required.");
+    assert.deepEqual(body, {
+      error: "Invalid request body.",
+      fields: {
+        description: ["description is required."],
+      },
+    });
   } finally {
     await server.close();
   }

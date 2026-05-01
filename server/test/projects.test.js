@@ -1,13 +1,31 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import test from "node:test";
 
+import jwt from "jsonwebtoken";
+
+import { createApp } from "../dist/app.js";
 import { createProject, listProjects } from "../dist/projects.js";
+
+process.env.JWT_ACCESS_SECRET = "test-access-secret";
 
 function createDate(offset = 0) {
   return new Date(Date.UTC(2026, 3, 29, 12, offset, 0));
 }
 
 function createPrismaStub() {
+  const users = [
+    {
+      id: "user-1",
+      email: "owner@example.com",
+      name: "Owner",
+    },
+    {
+      id: "user-2",
+      email: "other@example.com",
+      name: "Other",
+    },
+  ];
   const projects = [
     {
       id: "project-1",
@@ -83,12 +101,68 @@ function createPrismaStub() {
         return attachCount(project);
       },
     },
+    user: {
+      async findUnique({ where }) {
+        return users.find((user) => user.id === where.id) ?? null;
+      },
+    },
   };
 
   return {
     prisma,
     projects,
   };
+}
+
+async function startServer(prisma) {
+  const app = createApp(prisma);
+  const httpServer = createServer(app);
+
+  await new Promise((resolve) => {
+    httpServer.listen(0, "127.0.0.1", resolve);
+  });
+
+  const address = httpServer.address();
+
+  assert(address && typeof address === "object");
+
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    async close() {
+      await new Promise((resolve, reject) => {
+        httpServer.close((error) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+function createAccessToken() {
+  return jwt.sign(
+    {
+      sub: "user-1",
+      email: "owner@example.com",
+    },
+    process.env.JWT_ACCESS_SECRET,
+    { expiresIn: "15m" }
+  );
+}
+
+async function postProject(server, body) {
+  return fetch(`${server.url}/projects`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${createAccessToken()}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
 }
 
 function createMockResponse() {
@@ -179,36 +253,36 @@ test("POST /projects creates a project for the current user", async () => {
 
 test("POST /projects validates project payloads", async () => {
   const { prisma } = createPrismaStub();
-  const missingNameResponse = createMockResponse();
-  const invalidDescriptionResponse = createMockResponse();
+  const server = await startServer(prisma);
 
-  await createProject(
-    createMockRequest({
-      prisma,
-      body: {
-        name: " ",
-      },
-    }),
-    missingNameResponse
-  );
-  await createProject(
-    createMockRequest({
-      prisma,
-      body: {
-        name: "New Project",
-        description: 42,
-      },
-    }),
-    invalidDescriptionResponse
-  );
+  try {
+    const missingNameResponse = await postProject(server, {
+      name: " ",
+    });
+    const missingNameBody = await missingNameResponse.json();
+    const invalidDescriptionResponse = await postProject(server, {
+      name: "New Project",
+      description: 42,
+    });
+    const invalidDescriptionBody = await invalidDescriptionResponse.json();
 
-  assert.equal(missingNameResponse.statusCode, 400);
-  assert.equal(missingNameResponse.body.error, "name is required.");
-  assert.equal(invalidDescriptionResponse.statusCode, 400);
-  assert.equal(
-    invalidDescriptionResponse.body.error,
-    "description must be a string."
-  );
+    assert.equal(missingNameResponse.status, 400);
+    assert.deepEqual(missingNameBody, {
+      error: "Invalid request body.",
+      fields: {
+        name: ["name is required."],
+      },
+    });
+    assert.equal(invalidDescriptionResponse.status, 400);
+    assert.deepEqual(invalidDescriptionBody, {
+      error: "Invalid request body.",
+      fields: {
+        description: ["description must be a string."],
+      },
+    });
+  } finally {
+    await server.close();
+  }
 });
 
 test("POST /projects returns 409 for duplicate project names", async () => {

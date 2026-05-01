@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import test from "node:test";
 
+import jwt from "jsonwebtoken";
+
+import { createApp } from "../dist/app.js";
 import {
   createTicket,
   createTicketsBulk,
@@ -8,6 +12,8 @@ import {
   listTickets,
   updateTicket,
 } from "../dist/tickets.js";
+
+process.env.JWT_ACCESS_SECRET = "test-access-secret";
 
 function createDate(offset = 0) {
   return new Date(Date.UTC(2026, 3, 29, 12, offset, 0));
@@ -251,6 +257,57 @@ function createMockRequest({
   };
 }
 
+async function startServer(prisma) {
+  const app = createApp(prisma);
+  const httpServer = createServer(app);
+
+  await new Promise((resolve) => {
+    httpServer.listen(0, "127.0.0.1", resolve);
+  });
+
+  const address = httpServer.address();
+
+  assert(address && typeof address === "object");
+
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    async close() {
+      await new Promise((resolve, reject) => {
+        httpServer.close((error) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+function createAccessToken() {
+  return jwt.sign(
+    {
+      sub: "user-1",
+      email: "owner@example.com",
+    },
+    process.env.JWT_ACCESS_SECRET,
+    { expiresIn: "15m" }
+  );
+}
+
+async function requestJson(server, path, method, body) {
+  return fetch(`${server.url}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${createAccessToken()}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 test("GET /projects/:id/tickets returns tickets for an owned project", async () => {
   const { prisma } = createPrismaStub();
   const request = createMockRequest({ prisma });
@@ -268,18 +325,29 @@ test("GET /projects/:id/tickets returns tickets for an owned project", async () 
 
 test("POST /projects/:id/tickets with missing title returns 400", async () => {
   const { prisma } = createPrismaStub();
-  const request = createMockRequest({
-    prisma,
-    body: {
-      priority: "high",
-    },
-  });
-  const response = createMockResponse();
+  const server = await startServer(prisma);
 
-  await createTicket(request, response);
+  try {
+    const response = await requestJson(
+      server,
+      "/projects/project-1/tickets",
+      "POST",
+      {
+        priority: "high",
+      }
+    );
+    const body = await response.json();
 
-  assert.equal(response.statusCode, 400);
-  assert.equal(response.body.error, "title is required.");
+    assert.equal(response.status, 400);
+    assert.deepEqual(body, {
+      error: "Invalid request body.",
+      fields: {
+        title: ["title is required."],
+      },
+    });
+  } finally {
+    await server.close();
+  }
 });
 
 test("POST /projects/:id/tickets creates a ticket with status, priority, and assignee", async () => {
@@ -393,11 +461,13 @@ test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", 
   const invalidCases = [
     {
       body: {},
-      error: "tickets must be an array.",
+      field: "body",
+      message: "tickets must be an array.",
     },
     {
       body: [],
-      error: "tickets must include at least one item.",
+      field: "body",
+      message: "tickets must include at least one item.",
     },
     {
       body: [
@@ -408,7 +478,8 @@ test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", 
           acceptanceCriteria: [],
         },
       ],
-      error: "title is required.",
+      field: "0.title",
+      message: "title is required.",
     },
     {
       body: [
@@ -419,7 +490,8 @@ test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", 
           acceptanceCriteria: [],
         },
       ],
-      error: "description must be a string.",
+      field: "0.description",
+      message: "description must be a string.",
     },
     {
       body: [
@@ -430,7 +502,8 @@ test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", 
           acceptanceCriteria: [],
         },
       ],
-      error: "priority must be one of: low, medium, high.",
+      field: "0.priority",
+      message: "priority must be one of: low, medium, high.",
     },
     {
       body: [
@@ -441,56 +514,77 @@ test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", 
           acceptanceCriteria: [123],
         },
       ],
-      error: "acceptanceCriteria must be an array of strings.",
+      field: "0.acceptanceCriteria.0",
+      message: "acceptanceCriteria must be an array of strings.",
     },
   ];
 
   for (const invalidCase of invalidCases) {
     const { createManyCalls, prisma } = createPrismaStub();
-    const response = createMockResponse();
+    const server = await startServer(prisma);
 
-    await createTicketsBulk(
-      createMockRequest({
-        prisma,
-        body: invalidCase.body,
-      }),
-      response
-    );
+    try {
+      const response = await requestJson(
+        server,
+        "/projects/project-1/tickets/bulk",
+        "POST",
+        invalidCase.body
+      );
+      const body = await response.json();
 
-    assert.equal(response.statusCode, 400);
-    assert.equal(response.body.error, invalidCase.error);
-    assert.equal(createManyCalls.length, 0);
+      assert.equal(response.status, 400);
+      assert.equal(body.error, "Invalid request body.");
+      assert.deepEqual(body.fields[invalidCase.field], [invalidCase.message]);
+      assert.equal(createManyCalls.length, 0);
+    } finally {
+      await server.close();
+    }
   }
 });
 
 test("POST /projects/:id/tickets rejects invalid status and priority", async () => {
   const { prisma } = createPrismaStub();
-  const invalidStatusResponse = createMockResponse();
-  const invalidPriorityResponse = createMockResponse();
+  const server = await startServer(prisma);
 
-  await createTicket(
-    createMockRequest({
-      prisma,
-      body: {
+  try {
+    const invalidStatusResponse = await requestJson(
+      server,
+      "/projects/project-1/tickets",
+      "POST",
+      {
         title: "New task",
         status: "blocked",
-      },
-    }),
-    invalidStatusResponse
-  );
-  await createTicket(
-    createMockRequest({
-      prisma,
-      body: {
+      }
+    );
+    const invalidPriorityResponse = await requestJson(
+      server,
+      "/projects/project-1/tickets",
+      "POST",
+      {
         title: "New task",
         priority: "urgent",
-      },
-    }),
-    invalidPriorityResponse
-  );
+      }
+    );
+    const invalidStatusBody = await invalidStatusResponse.json();
+    const invalidPriorityBody = await invalidPriorityResponse.json();
 
-  assert.equal(invalidStatusResponse.statusCode, 400);
-  assert.equal(invalidPriorityResponse.statusCode, 400);
+    assert.equal(invalidStatusResponse.status, 400);
+    assert.deepEqual(invalidStatusBody, {
+      error: "Invalid request body.",
+      fields: {
+        status: ["status must be one of: todo, in-progress, done."],
+      },
+    });
+    assert.equal(invalidPriorityResponse.status, 400);
+    assert.deepEqual(invalidPriorityBody, {
+      error: "Invalid request body.",
+      fields: {
+        priority: ["priority must be one of: low, medium, high."],
+      },
+    });
+  } finally {
+    await server.close();
+  }
 });
 
 test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () => {
@@ -532,22 +626,29 @@ test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () =>
 
 test("PATCH /projects/:id/tickets/:ticketId rejects invalid enum values", async () => {
   const { prisma } = createPrismaStub();
-  const response = createMockResponse();
+  const server = await startServer(prisma);
 
-  await updateTicket(
-    createMockRequest({
-      prisma,
-      params: {
-        ticketId: "ticket-1",
-      },
-      body: {
+  try {
+    const response = await requestJson(
+      server,
+      "/projects/project-1/tickets/ticket-1",
+      "PATCH",
+      {
         priority: "critical",
-      },
-    }),
-    response
-  );
+      }
+    );
+    const body = await response.json();
 
-  assert.equal(response.statusCode, 400);
+    assert.equal(response.status, 400);
+    assert.deepEqual(body, {
+      error: "Invalid request body.",
+      fields: {
+        priority: ["priority must be one of: low, medium, high."],
+      },
+    });
+  } finally {
+    await server.close();
+  }
 });
 
 test("DELETE /projects/:id/tickets/:ticketId deletes a nested ticket", async () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
+import { z } from "zod";
 import { requireAuth } from "./auth-middleware.ts";
 import {
   TicketPriority,
@@ -9,27 +10,13 @@ import {
   type Ticket,
   type User,
 } from "./generated/prisma/client.ts";
+import { validateBody } from "./middleware/validate-body.ts";
 import {
   emitTicketCreated,
   emitTicketDeleted,
   emitTicketUpdated,
   type BoardSocketServer,
 } from "./socket.ts";
-
-type TicketRequestBody = {
-  title?: unknown;
-  description?: unknown;
-  status?: unknown;
-  priority?: unknown;
-  assigneeId?: unknown;
-};
-
-type BulkTicketRequestBody = {
-  title?: unknown;
-  description?: unknown;
-  priority?: unknown;
-  acceptanceCriteria?: unknown;
-};
 
 type BulkTicketCreateData = Prisma.TicketCreateManyInput & {
   id: string;
@@ -66,6 +53,63 @@ const priorityByModel = {
 const bulkCreateFailureMessage =
   "Some tickets could not be created — please try again.";
 
+const ticketStatusSchema = z.enum(
+  ["todo", "in-progress", "done"],
+  "status must be one of: todo, in-progress, done."
+);
+const ticketPrioritySchema = z.enum(
+  ["low", "medium", "high"],
+  "priority must be one of: low, medium, high."
+);
+const nullableStringSchema = (message: string) =>
+  z.string().trim().min(1, message).nullable().optional();
+
+const createTicketBodySchema = z.object({
+  title: z.string("title is required.").trim().min(1, "title is required."),
+  description: z.string("description must be a string.").optional(),
+  status: ticketStatusSchema.optional(),
+  priority: ticketPrioritySchema.optional(),
+  assigneeId: nullableStringSchema("assigneeId must be a string or null."),
+});
+const bulkTicketBodySchema = z
+  .array(
+    z.object(
+      {
+        title: z
+          .string("title is required.")
+          .trim()
+          .min(1, "title is required."),
+        description: z.string("description must be a string."),
+        priority: ticketPrioritySchema,
+        acceptanceCriteria: z.array(
+          z.string("acceptanceCriteria must be an array of strings."),
+          "acceptanceCriteria must be an array of strings."
+        ),
+      },
+      "each ticket must be an object."
+    ),
+    "tickets must be an array."
+  )
+  .min(1, "tickets must include at least one item.");
+const updateTicketBodySchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, "title must be a non-empty string.")
+    .optional(),
+  description: z
+    .string("description must be a string or null.")
+    .nullable()
+    .optional(),
+  status: ticketStatusSchema.optional(),
+  priority: ticketPrioritySchema.optional(),
+  assigneeId: nullableStringSchema("assigneeId must be a string or null."),
+});
+
+type CreateTicketRequestBody = z.infer<typeof createTicketBodySchema>;
+type BulkTicketRequestBody = z.infer<typeof bulkTicketBodySchema>[number];
+type UpdateTicketRequestBody = z.infer<typeof updateTicketBodySchema>;
+
 const ticketInclude = {
   assignee: {
     select: {
@@ -80,9 +124,17 @@ const ticketsRouter = Router({ mergeParams: true });
 
 ticketsRouter.use(requireAuth);
 ticketsRouter.get("/", listTickets);
-ticketsRouter.post("/bulk", createTicketsBulk);
-ticketsRouter.post("/", createTicket);
-ticketsRouter.patch("/:ticketId", updateTicket);
+ticketsRouter.post(
+  "/bulk",
+  validateBody(bulkTicketBodySchema),
+  createTicketsBulk
+);
+ticketsRouter.post("/", validateBody(createTicketBodySchema), createTicket);
+ticketsRouter.patch(
+  "/:ticketId",
+  validateBody(updateTicketBodySchema),
+  updateTicket
+);
 ticketsRouter.delete("/:ticketId", deleteTicket);
 
 function getPrisma(request: Request): PrismaClient {
@@ -91,24 +143,6 @@ function getPrisma(request: Request): PrismaClient {
 
 function getSocketServer(request: Request): BoardSocketServer | undefined {
   return request.app.locals.socketServer as BoardSocketServer | undefined;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-function isNullableString(value: unknown): value is string | null | undefined {
-  return (
-    value === undefined ||
-    value === null ||
-    (typeof value === "string" && value.trim().length > 0)
-  );
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) && value.every((item) => typeof item === "string")
-  );
 }
 
 function getRouteParam(value: string | string[] | undefined): string | null {
@@ -264,38 +298,13 @@ export async function createTicket(
     return;
   }
 
-  const body = request.body as TicketRequestBody;
-
-  if (!isNonEmptyString(body?.title)) {
-    sendBadRequest(response, "title is required.");
-    return;
-  }
-
-  if (body.description !== undefined && typeof body.description !== "string") {
-    sendBadRequest(response, "description must be a string.");
-    return;
-  }
-
+  const body = request.body as CreateTicketRequestBody;
   const status =
     body.status === undefined ? TicketStatus.TODO : parseStatus(body.status);
-  if (!status) {
-    sendBadRequest(response, "status must be one of: todo, in-progress, done.");
-    return;
-  }
-
   const priority =
     body.priority === undefined
       ? TicketPriority.MEDIUM
       : parsePriority(body.priority);
-  if (!priority) {
-    sendBadRequest(response, "priority must be one of: low, medium, high.");
-    return;
-  }
-
-  if (!isNullableString(body.assigneeId)) {
-    sendBadRequest(response, "assigneeId must be a string or null.");
-    return;
-  }
 
   const prisma = getPrisma(request);
   const projectId = getRouteParam(request.params.id);
@@ -321,8 +330,8 @@ export async function createTicket(
     data: {
       title: body.title.trim(),
       description: body.description?.trim() || null,
-      status,
-      priority,
+      status: status ?? TicketStatus.TODO,
+      priority: priority ?? TicketPriority.MEDIUM,
       projectId: project.id,
       assigneeId,
     },
@@ -348,16 +357,7 @@ export async function createTicketsBulk(
     return;
   }
 
-  if (!Array.isArray(request.body)) {
-    sendBadRequest(response, "tickets must be an array.");
-    return;
-  }
-
-  if (request.body.length === 0) {
-    sendBadRequest(response, "tickets must include at least one item.");
-    return;
-  }
-
+  const body = request.body as BulkTicketRequestBody[];
   const prisma = getPrisma(request);
   const projectId = getRouteParam(request.params.id);
 
@@ -375,35 +375,8 @@ export async function createTicketsBulk(
 
   const ticketData: BulkTicketCreateData[] = [];
 
-  for (const ticketBody of request.body as BulkTicketRequestBody[]) {
-    if (!ticketBody || typeof ticketBody !== "object") {
-      sendBadRequest(response, "each ticket must be an object.");
-      return;
-    }
-
-    if (!isNonEmptyString(ticketBody.title)) {
-      sendBadRequest(response, "title is required.");
-      return;
-    }
-
-    if (typeof ticketBody.description !== "string") {
-      sendBadRequest(response, "description must be a string.");
-      return;
-    }
-
+  for (const ticketBody of body) {
     const priority = parsePriority(ticketBody.priority);
-    if (!priority) {
-      sendBadRequest(response, "priority must be one of: low, medium, high.");
-      return;
-    }
-
-    if (!isStringArray(ticketBody.acceptanceCriteria)) {
-      sendBadRequest(
-        response,
-        "acceptanceCriteria must be an array of strings."
-      );
-      return;
-    }
 
     ticketData.push({
       id: randomUUID(),
@@ -413,7 +386,7 @@ export async function createTicketsBulk(
         ticketBody.acceptanceCriteria
       ),
       status: TicketStatus.TODO,
-      priority,
+      priority: priority ?? TicketPriority.MEDIUM,
       projectId: project.id,
       assigneeId: null,
     });
@@ -474,7 +447,7 @@ export async function updateTicket(
     return;
   }
 
-  const body = request.body as TicketRequestBody;
+  const body = request.body as UpdateTicketRequestBody;
   const data: Partial<{
     title: string;
     description: string | null;
@@ -484,52 +457,24 @@ export async function updateTicket(
   }> = {};
 
   if (body.title !== undefined) {
-    if (!isNonEmptyString(body.title)) {
-      sendBadRequest(response, "title must be a non-empty string.");
-      return;
-    }
-
     data.title = body.title.trim();
   }
 
   if (body.description !== undefined) {
-    if (body.description !== null && typeof body.description !== "string") {
-      sendBadRequest(response, "description must be a string or null.");
-      return;
-    }
-
     data.description = body.description?.trim() || null;
   }
 
   if (body.status !== undefined) {
     const status = parseStatus(body.status);
-    if (!status) {
-      sendBadRequest(
-        response,
-        "status must be one of: todo, in-progress, done."
-      );
-      return;
-    }
-
-    data.status = status;
+    data.status = status ?? undefined;
   }
 
   if (body.priority !== undefined) {
     const priority = parsePriority(body.priority);
-    if (!priority) {
-      sendBadRequest(response, "priority must be one of: low, medium, high.");
-      return;
-    }
-
-    data.priority = priority;
+    data.priority = priority ?? undefined;
   }
 
   if (body.assigneeId !== undefined) {
-    if (!isNullableString(body.assigneeId)) {
-      sendBadRequest(response, "assigneeId must be a string or null.");
-      return;
-    }
-
     data.assigneeId = body.assigneeId?.trim() || null;
   }
 
