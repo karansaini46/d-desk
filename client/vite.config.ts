@@ -15,6 +15,10 @@ export default defineConfig({
       "/ai": "http://localhost:3001",
       "/auth": "http://localhost:3001",
       "/projects": "http://localhost:3001",
+      "/socket.io": {
+        target: "http://localhost:3001",
+        ws: true,
+      },
     },
   },
 });
