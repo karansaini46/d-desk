@@ -1,6 +1,6 @@
+/* eslint-disable @typescript-eslint/no-unused-vars */
 import request from 'supertest'
 import { createApp } from '../src/app.js'
-import { PrismaClient } from '../src/generated/prisma/client.js'
 import { testPrisma } from './setup.js'
 import type { Express } from 'express'
 

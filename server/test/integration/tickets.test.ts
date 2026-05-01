@@ -1,9 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import request from 'supertest'
-import { createTestApp, createTestUser, createTestProject, createTestTicket, registerUser, createAuthenticatedRequest } from '../test-utils.js'
+import { createTestApp, createTestProject, createTestTicket, registerUser } from '../test-utils.js'
 
 describe('Tickets Integration Tests', () => {
-  let app: any
+  let app: Express
   let user: any
   let project: any
   let accessToken: string

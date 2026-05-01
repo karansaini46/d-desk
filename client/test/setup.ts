@@ -1,0 +1,84 @@
+import '@testing-library/jest-dom'
+import { vi } from 'vitest'
+import React from 'react'
+
+// Mock React Router
+vi.mock('react-router-dom', () => ({
+  Link: ({ children, to, ...props }: any) => React.createElement('a', { href: to, ...props }, children),
+  useLocation: () => ({ state: null }),
+  useNavigate: () => vi.fn(),
+}))
+
+// Mock Auth context
+vi.mock('@/auth/useAuth', () => ({
+  useAuth: () => ({
+    login: vi.fn(),
+    register: vi.fn(),
+    logout: vi.fn(),
+    user: null,
+    isLoading: false,
+  }),
+}))
+
+// Mock API
+vi.mock('@/lib/api', () => ({
+  ApiError: class extends Error {
+    constructor(message: string) {
+      super(message)
+      this.name = 'ApiError'
+    }
+  },
+  listTicketsRequest: vi.fn(),
+  updateTicketRequest: vi.fn(),
+}))
+
+// Mock Socket
+vi.mock('@/lib/socket', () => ({
+  ensureSocketConnection: vi.fn(),
+  joinProjectRoom: vi.fn(),
+  leaveProjectRoom: vi.fn(),
+}))
+
+// Mock DnD Kit
+vi.mock('@dnd-kit/core', () => ({
+  DndContext: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children),
+  PointerSensor: vi.fn(),
+  closestCenter: vi.fn(),
+  useDraggable: ({ id }: { id: string }) => ({
+    attributes: {},
+    listeners: {},
+    setNodeRef: vi.fn(),
+    transform: null,
+  }),
+  useDroppable: ({ id }: { id: string }) => ({
+    isOver: false,
+    setNodeRef: vi.fn(),
+  }),
+  useSensor: vi.fn(),
+  useSensors: vi.fn(),
+}))
+
+// Mock React Query
+vi.mock('@tanstack/react-query', () => ({
+  useQuery: vi.fn(),
+  useMutation: vi.fn(),
+  useQueryClient: vi.fn(() => ({
+    invalidateQueries: vi.fn(),
+    refetchQueries: vi.fn(),
+  })),
+}))
+
+// Global test setup
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+})

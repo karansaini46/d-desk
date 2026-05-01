@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unused-vars */
 import { beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import { PrismaClient } from '../src/generated/prisma/client.js'
 import { execSync } from 'node:child_process'
@@ -13,13 +14,7 @@ process.env.JWT_ACCESS_EXPIRES_IN = '15m'
 process.env.JWT_REFRESH_EXPIRES_IN = '7d'
 process.env.BCRYPT_SALT_ROUNDS = '4'
 
-export const testPrisma = new PrismaClient({
-  datasources: {
-    db: {
-      url: TEST_DATABASE_URL,
-    },
-  },
-})
+export const testPrisma = new PrismaClient()
 
 beforeAll(async () => {
   // Create test database if it doesn't exist
@@ -37,7 +32,7 @@ beforeAll(async () => {
       env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
       stdio: 'inherit',
     })
-  } catch (error) {
+  } catch {
     console.log('Migrations may already exist or failed to run')
   }
 })

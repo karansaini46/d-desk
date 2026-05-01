@@ -1,9 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import request from 'supertest'
-import { createTestApp, createTestUser, registerUser, loginUser, createAuthenticatedRequest } from '../test-utils.js'
+import { createTestApp, createTestUser, registerUser } from '../test-utils.js'
 
 describe('Auth Integration Tests', () => {
-  let app: any
+  let app: Express
 
   beforeEach(async () => {
     app = await createTestApp()
