@@ -1,4 +1,8 @@
-import express, { type Request, type Response, type NextFunction } from "express";
+import express, {
+  type Request,
+  type Response,
+  type NextFunction,
+} from "express";
 import aiRouter from "./routes/ai.routes.ts";
 import authRouter from "./auth.ts";
 import projectsRouter from "./projects.ts";
@@ -11,9 +15,53 @@ export function getHealth(_req: Request, res: Response): void {
   res.status(200).json({ status: "ok" });
 }
 
+function getAllowedOrigins(): string[] {
+  const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  if (configuredOrigins?.length) {
+    return configuredOrigins;
+  }
+
+  return process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:5173", "http://127.0.0.1:5173"];
+}
+
+function applyCorsHeaders(request: Request, response: Response): void {
+  const origin = request.get("origin");
+
+  if (!origin || !getAllowedOrigins().includes(origin)) {
+    return;
+  }
+
+  response.setHeader("Access-Control-Allow-Origin", origin);
+  response.setHeader("Access-Control-Allow-Credentials", "true");
+  response.setHeader(
+    "Access-Control-Allow-Headers",
+    "Authorization, Content-Type"
+  );
+  response.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, POST, PATCH, DELETE, OPTIONS"
+  );
+  response.vary("Origin");
+}
+
 export function createApp(prismaClient: PrismaClient = prisma) {
   const app = express();
 
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    applyCorsHeaders(request, response);
+
+    if (request.method === "OPTIONS") {
+      response.status(204).send();
+      return;
+    }
+
+    next();
+  });
   app.use(express.json());
   app.locals.prisma = prismaClient;
   app.get("/health", getHealth);

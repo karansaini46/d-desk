@@ -15,9 +15,11 @@ describe("KanbanColumn", () => {
     id: "ticket-1",
     title: "Test Ticket",
     description: "Test description",
+    acceptanceCriteria: ["Criterion one"],
     status: "todo" as const,
     priority: "medium" as const,
     projectId: "project-1",
+    assigneeId: "user-1",
     assignee: {
       id: "user-1",
       name: "John Doe",

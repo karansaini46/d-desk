@@ -51,6 +51,7 @@ export function setSocketAuthToken(authToken: string | null): void {
   state.authToken = authToken;
 
   if (!authToken) {
+    disconnectSocket();
     return;
   }
 

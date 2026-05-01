@@ -171,20 +171,24 @@ function sendForbidden(response: Response): void {
 }
 
 function setRefreshTokenCookie(response: Response, refreshToken: string): void {
+  const isProduction = process.env.NODE_ENV === "production";
+
   response.cookie(REFRESH_TOKEN_COOKIE_NAME, refreshToken, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isProduction ? "none" : "lax",
+    secure: isProduction,
     path: "/auth",
     expires: getRefreshTokenExpiration(refreshToken),
   });
 }
 
 function clearRefreshTokenCookie(response: Response): void {
+  const isProduction = process.env.NODE_ENV === "production";
+
   response.clearCookie(REFRESH_TOKEN_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isProduction ? "none" : "lax",
+    secure: isProduction,
     path: "/auth",
   });
 }

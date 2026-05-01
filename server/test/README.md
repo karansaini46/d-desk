@@ -12,6 +12,7 @@ This directory contains integration tests for the API endpoints using Vitest and
 ### Test Database
 
 The tests use a separate test database to ensure isolation from development data. By default, it uses:
+
 - Database: `test_supportdesk`
 - Connection: `postgresql://supportdesk:supportdesk@localhost:5433/test_supportdesk`
 
@@ -33,21 +34,25 @@ BCRYPT_SALT_ROUNDS=4
 ## Running Tests
 
 ### All Tests
+
 ```bash
 pnpm test
 ```
 
 ### Integration Tests Only
+
 ```bash
 pnpm test:integration
 ```
 
 ### Unit Tests Only
+
 ```bash
 pnpm test:unit
 ```
 
 ### Watch Mode
+
 ```bash
 pnpm test --watch
 ```
@@ -61,6 +66,7 @@ pnpm test --watch
 ## Test Coverage
 
 ### Auth Endpoints
+
 - `POST /auth/register` - User registration
 - `POST /auth/login` - User login
 - `POST /auth/refresh` - Token refresh
@@ -68,6 +74,7 @@ pnpm test --watch
 - `GET /auth/me` - Get current user
 
 ### Ticket Endpoints
+
 - `GET /projects/:id/tickets` - List tickets
 - `POST /projects/:id/tickets` - Create ticket
 - `POST /projects/:id/tickets/bulk` - Create multiple tickets
@@ -106,28 +113,28 @@ When adding new integration tests:
 Example test structure:
 
 ```typescript
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import request from 'supertest'
-import { createTestApp, createTestUser, registerUser } from '../test-utils.js'
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import request from "supertest";
+import { createTestApp, createTestUser, registerUser } from "../test-utils.js";
 
-describe('New Feature Tests', () => {
-  let app: any
-  let accessToken: string
+describe("New Feature Tests", () => {
+  let app: any;
+  let accessToken: string;
 
   beforeEach(async () => {
-    app = await createTestApp()
-    const authResult = await registerUser(app)
-    accessToken = authResult.accessToken
-  })
+    app = await createTestApp();
+    const authResult = await registerUser(app);
+    accessToken = authResult.accessToken;
+  });
 
-  it('should test new feature', async () => {
+  it("should test new feature", async () => {
     const response = await request(app)
-      .post('/new-endpoint')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ data: 'test' })
-      .expect(200)
+      .post("/new-endpoint")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send({ data: "test" })
+      .expect(200);
 
-    expect(response.body).toBeDefined()
-  })
-})
+    expect(response.body).toBeDefined();
+  });
+});
 ```

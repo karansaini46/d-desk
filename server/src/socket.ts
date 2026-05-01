@@ -11,6 +11,7 @@ export type TicketEventPayload = {
   id: string;
   title: string;
   description: string | null;
+  acceptanceCriteria: string[];
   status: "todo" | "in-progress" | "done";
   priority: "low" | "medium" | "high";
   projectId: string;
@@ -30,10 +31,7 @@ type ServerToClientEvents = {
     projectId: string;
     ticket: TicketEventPayload;
   }) => void;
-  "ticket:deleted": (payload: {
-    projectId: string;
-    ticket: TicketEventPayload;
-  }) => void;
+  "ticket:deleted": (payload: { projectId: string; ticketId: string }) => void;
 };
 
 type ClientToServerEvents = {
@@ -103,6 +101,20 @@ function getProjectRoom(projectId: string): string {
   return `project:${projectId}`;
 }
 
+function getAllowedOrigins(): string[] {
+  const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  if (configuredOrigins?.length) {
+    return configuredOrigins;
+  }
+
+  return process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:5173", "http://127.0.0.1:5173"];
+}
+
 async function canAccessProject(
   prisma: PrismaClient,
   projectId: string,
@@ -138,7 +150,7 @@ export function emitTicketUpdated(
 
 export function emitTicketDeleted(
   socketServer: BoardSocketServer | undefined,
-  payload: { projectId: string; ticket: TicketEventPayload }
+  payload: { projectId: string; ticketId: string }
 ): void {
   socketServer
     ?.to(getProjectRoom(payload.projectId))
@@ -154,7 +166,12 @@ export function createSocketServer(
     ServerToClientEvents,
     never,
     SocketData
-  >(httpServer);
+  >(httpServer, {
+    cors: {
+      origin: getAllowedOrigins(),
+      credentials: true,
+    },
+  });
 
   io.use(async (socket, next) => {
     const token = getHandshakeToken(

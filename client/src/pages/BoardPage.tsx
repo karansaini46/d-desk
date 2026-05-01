@@ -17,12 +17,16 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FormEvent,
 } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AIBreakdownModal } from "@/components/AIBreakdownModal";
 import {
+  createTicketRequest,
+  deleteTicketRequest,
   listTicketsRequest,
   updateTicketRequest,
+  type CreateTicketPayload,
   type Ticket,
   type TicketPriority,
   type TicketStatus,
@@ -42,6 +46,7 @@ type BoardColumn = {
 type TicketForm = {
   title: string;
   description: string;
+  acceptanceCriteriaText: string;
   status: TicketStatus;
   priority: TicketPriority;
 };
@@ -86,15 +91,33 @@ function getTicketForm(ticket: Ticket): TicketForm {
   return {
     title: ticket.title,
     description: ticket.description ?? "",
+    acceptanceCriteriaText: ticket.acceptanceCriteria.join("\n"),
     status: ticket.status,
     priority: ticket.priority,
   };
+}
+
+function getAcceptanceCriteriaFromText(value: string): string[] {
+  return value
+    .split("\n")
+    .map((criterion) => criterion.trim())
+    .filter(Boolean);
+}
+
+function areStringArraysEqual(left: string[], right: string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
 }
 
 function getTicketPatch(ticket: Ticket, form: TicketForm): UpdateTicketPayload {
   const patch: UpdateTicketPayload = {};
   const title = form.title.trim();
   const description = form.description.trim();
+  const acceptanceCriteria = getAcceptanceCriteriaFromText(
+    form.acceptanceCriteriaText
+  );
 
   if (title !== ticket.title) {
     patch.title = title;
@@ -102,6 +125,10 @@ function getTicketPatch(ticket: Ticket, form: TicketForm): UpdateTicketPayload {
 
   if (description !== (ticket.description ?? "")) {
     patch.description = description || null;
+  }
+
+  if (!areStringArraysEqual(acceptanceCriteria, ticket.acceptanceCriteria)) {
+    patch.acceptanceCriteria = acceptanceCriteria;
   }
 
   if (form.status !== ticket.status) {
@@ -195,6 +222,13 @@ export function TicketCard({
         </p>
       ) : null}
 
+      {ticket.acceptanceCriteria.length > 0 ? (
+        <p className="mt-3 text-xs font-medium text-teal-200">
+          {ticket.acceptanceCriteria.length} acceptance{" "}
+          {ticket.acceptanceCriteria.length === 1 ? "criterion" : "criteria"}
+        </p>
+      ) : null}
+
       <div className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-400">
         <span>{statusTitles.get(ticket.status)}</span>
         <span className="truncate text-right">
@@ -267,13 +301,17 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 }
 
 function TicketDetailPanel({
+  isDeleting,
   isSaving,
   onClose,
+  onDelete,
   onSave,
   ticket,
 }: {
+  isDeleting: boolean;
   isSaving: boolean;
   onClose: () => void;
+  onDelete: (ticketId: string) => void;
   onSave: (ticketId: string, payload: UpdateTicketPayload) => void;
   ticket: Ticket;
 }) {
@@ -294,7 +332,7 @@ function TicketDetailPanel({
     [form, ticket]
   );
   const hasUnsavedChanges =
-    hasPendingChanges || hasPatchValues(currentPatch) || isSaving;
+    hasPendingChanges || hasPatchValues(currentPatch) || isSaving || isDeleting;
 
   const requestClose = useCallback(() => {
     if (
@@ -386,7 +424,13 @@ function TicketDetailPanel({
 
           <div className="flex items-center gap-3">
             <span className="text-sm text-slate-400">
-              {isSaving ? "Saving..." : hasUnsavedChanges ? "Unsaved" : "Saved"}
+              {isDeleting
+                ? "Deleting..."
+                : isSaving
+                  ? "Saving..."
+                  : hasUnsavedChanges
+                    ? "Unsaved"
+                    : "Saved"}
             </span>
             <button
               className="rounded-md border border-slate-700 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-teal-300 hover:text-teal-200"
@@ -431,6 +475,24 @@ function TicketDetailPanel({
                   }))
                 }
                 value={form.description}
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-sm font-semibold text-slate-200">
+                Acceptance criteria
+              </span>
+              <textarea
+                className="mt-2 min-h-32 w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm leading-6 text-white outline-none transition placeholder:text-slate-500 focus:border-teal-300"
+                onBlur={scheduleSave}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    acceptanceCriteriaText: event.target.value,
+                  }))
+                }
+                placeholder="One criterion per line"
+                value={form.acceptanceCriteriaText}
               />
             </label>
 
@@ -502,6 +564,233 @@ function TicketDetailPanel({
             </dl>
           </div>
         </div>
+
+        <footer className="border-t border-slate-800 px-5 py-4">
+          <button
+            className="rounded-md border border-rose-500/70 px-4 py-2.5 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:border-slate-700 disabled:text-slate-500"
+            disabled={isDeleting}
+            onClick={() => {
+              if (window.confirm("Delete this ticket?")) {
+                onDelete(ticket.id);
+              }
+            }}
+            type="button"
+          >
+            {isDeleting ? "Deleting..." : "Delete ticket"}
+          </button>
+        </footer>
+      </aside>
+    </div>
+  );
+}
+
+function TicketCreatePanel({
+  error,
+  isCreating,
+  onClose,
+  onCreate,
+}: {
+  error: string | null;
+  isCreating: boolean;
+  onClose: () => void;
+  onCreate: (payload: CreateTicketPayload) => void;
+}) {
+  const [form, setForm] = useState<TicketForm>({
+    title: "",
+    description: "",
+    acceptanceCriteriaText: "",
+    status: "todo",
+    priority: "medium",
+  });
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    const title = form.title.trim();
+
+    if (!title) {
+      setValidationError("Title is required.");
+      return;
+    }
+
+    setValidationError(null);
+    onCreate({
+      title,
+      description: form.description.trim() || null,
+      acceptanceCriteria: getAcceptanceCriteriaFromText(
+        form.acceptanceCriteriaText
+      ),
+      status: form.status,
+      priority: form.priority,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/70">
+      <button
+        aria-label="Close new ticket"
+        className="hidden flex-1 cursor-default sm:block"
+        onClick={onClose}
+        type="button"
+      />
+
+      <aside
+        aria-label="New ticket"
+        className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 shadow-2xl shadow-slate-950 sm:w-[32rem]"
+      >
+        <header className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-teal-300">
+              Ticket
+            </p>
+            <h2 className="mt-2 text-xl font-bold leading-tight text-white">
+              New ticket
+            </h2>
+          </div>
+
+          <button
+            className="rounded-md border border-slate-700 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-teal-300 hover:text-teal-200"
+            onClick={onClose}
+            type="button"
+          >
+            Close
+          </button>
+        </header>
+
+        <form
+          className="flex flex-1 flex-col overflow-hidden"
+          onSubmit={handleSubmit}
+        >
+          <div className="flex-1 overflow-y-auto px-5 py-5">
+            <div className="space-y-5">
+              <label className="block">
+                <span className="text-sm font-semibold text-slate-200">
+                  Title
+                </span>
+                <input
+                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-base text-white outline-none transition focus:border-teal-300"
+                  maxLength={160}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      title: event.target.value,
+                    }))
+                  }
+                  value={form.title}
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-sm font-semibold text-slate-200">
+                  Description
+                </span>
+                <textarea
+                  className="mt-2 min-h-36 w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm leading-6 text-white outline-none transition focus:border-teal-300"
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
+                  }
+                  value={form.description}
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-sm font-semibold text-slate-200">
+                  Acceptance criteria
+                </span>
+                <textarea
+                  className="mt-2 min-h-32 w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm leading-6 text-white outline-none transition placeholder:text-slate-500 focus:border-teal-300"
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      acceptanceCriteriaText: event.target.value,
+                    }))
+                  }
+                  placeholder="One criterion per line"
+                  value={form.acceptanceCriteriaText}
+                />
+              </label>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="text-sm font-semibold text-slate-200">
+                    Status
+                  </span>
+                  <select
+                    className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none transition focus:border-teal-300"
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        status: event.target.value as TicketStatus,
+                      }))
+                    }
+                    value={form.status}
+                  >
+                    {boardColumns.map((column) => (
+                      <option key={column.status} value={column.status}>
+                        {column.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-sm font-semibold text-slate-200">
+                    Priority
+                  </span>
+                  <select
+                    className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm capitalize text-white outline-none transition focus:border-teal-300"
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        priority: event.target.value as TicketPriority,
+                      }))
+                    }
+                    value={form.priority}
+                  >
+                    {priorityOptions.map((priority) => (
+                      <option key={priority} value={priority}>
+                        {priority}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {validationError ? (
+                <p className="rounded-md border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-100">
+                  {validationError}
+                </p>
+              ) : null}
+
+              {error ? (
+                <p className="rounded-md border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-100">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <footer className="flex flex-col-reverse gap-3 border-t border-slate-800 px-5 py-4 sm:flex-row sm:items-center sm:justify-end">
+            <button
+              className="rounded-md border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-teal-300 hover:text-teal-200"
+              onClick={onClose}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-md bg-teal-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+              disabled={isCreating}
+              type="submit"
+            >
+              {isCreating ? "Creating..." : "Create ticket"}
+            </button>
+          </footer>
+        </form>
       </aside>
     </div>
   );
@@ -512,6 +801,8 @@ export function BoardPage() {
   const projectId = id ?? "";
   const queryClient = useQueryClient();
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [isCreatePanelOpen, setIsCreatePanelOpen] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const didDragRef = useRef(false);
@@ -608,6 +899,26 @@ export function BoardPage() {
     };
   }, [projectId, queryClient, queryKey]);
 
+  const createTicketMutation = useMutation<Ticket, Error, CreateTicketPayload>({
+    mutationFn: (payload) => createTicketRequest({ projectId, payload }),
+    onMutate: () => {
+      setCreateError(null);
+      setMutationError(null);
+    },
+    onError: (error) => {
+      setCreateError(getDisplayError(error));
+    },
+    onSuccess: (createdTicket) => {
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        upsertTicket(currentTickets, createdTicket)
+      );
+      setIsCreatePanelOpen(false);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   const updateTicketMutation = useMutation<
     Ticket,
     Error,
@@ -639,6 +950,38 @@ export function BoardPage() {
       queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
         upsertTicket(currentTickets, updatedTicket)
       );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
+  const deleteTicketMutation = useMutation<
+    void,
+    Error,
+    { ticketId: string },
+    { previousTickets?: Ticket[] }
+  >({
+    mutationFn: ({ ticketId }) => deleteTicketRequest({ projectId, ticketId }),
+    onMutate: async ({ ticketId }) => {
+      setMutationError(null);
+      await queryClient.cancelQueries({ queryKey });
+      const previousTickets = queryClient.getQueryData<Ticket[]>(queryKey);
+
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        currentTickets.filter((ticket) => ticket.id !== ticketId)
+      );
+      setSelectedTicketId((currentTicketId) =>
+        currentTicketId === ticketId ? null : currentTicketId
+      );
+
+      return { previousTickets };
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previousTickets) {
+        queryClient.setQueryData(queryKey, context.previousTickets);
+      }
+      setMutationError(getDisplayError(error));
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey });
@@ -699,6 +1042,20 @@ export function BoardPage() {
     [updateTicketMutation]
   );
 
+  const handleCreateTicket = useCallback(
+    (payload: CreateTicketPayload) => {
+      createTicketMutation.mutate(payload);
+    },
+    [createTicketMutation]
+  );
+
+  const handleDeleteTicket = useCallback(
+    (ticketId: string) => {
+      deleteTicketMutation.mutate({ ticketId });
+    },
+    [deleteTicketMutation]
+  );
+
   return (
     <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-50 sm:px-6 lg:px-8">
       <section className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-7xl flex-col gap-6">
@@ -712,6 +1069,17 @@ export function BoardPage() {
             </h1>
           </div>
           <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+            <button
+              className="w-full rounded-md bg-teal-400 px-4 py-2.5 text-center font-semibold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 sm:w-auto"
+              disabled={!projectId}
+              onClick={() => {
+                setCreateError(null);
+                setIsCreatePanelOpen(true);
+              }}
+              type="button"
+            >
+              New ticket
+            </button>
             <AIBreakdownModal disabled={!projectId} projectId={projectId} />
             <Link
               className="w-full rounded-md border border-slate-700 px-4 py-2.5 text-center font-medium text-slate-100 transition hover:border-teal-300 hover:text-teal-200 sm:w-auto"
@@ -764,10 +1132,21 @@ export function BoardPage() {
         ) : null}
       </section>
 
+      {isCreatePanelOpen ? (
+        <TicketCreatePanel
+          error={createError}
+          isCreating={createTicketMutation.isPending}
+          onClose={() => setIsCreatePanelOpen(false)}
+          onCreate={handleCreateTicket}
+        />
+      ) : null}
+
       {selectedTicket ? (
         <TicketDetailPanel
+          isDeleting={deleteTicketMutation.isPending}
           isSaving={updateTicketMutation.isPending}
           onClose={() => setSelectedTicketId(null)}
+          onDelete={handleDeleteTicket}
           onSave={handleSaveTicket}
           ticket={selectedTicket}
         />

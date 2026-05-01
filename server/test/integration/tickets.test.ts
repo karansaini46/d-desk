@@ -125,6 +125,7 @@ describe("Tickets Integration Tests", () => {
       const ticketData = {
         title: "New Test Ticket",
         description: "A new test ticket description",
+        acceptanceCriteria: ["Criterion one", "Criterion two"],
         status: "todo",
         priority: "medium",
       };
@@ -138,6 +139,9 @@ describe("Tickets Integration Tests", () => {
       expect(response.body.ticket).toBeDefined();
       expect(response.body.ticket.title).toBe(ticketData.title);
       expect(response.body.ticket.description).toBe(ticketData.description);
+      expect(response.body.ticket.acceptanceCriteria).toEqual(
+        ticketData.acceptanceCriteria
+      );
       expect(response.body.ticket.status).toBe(ticketData.status);
       expect(response.body.ticket.priority).toBe(ticketData.priority);
       expect(response.body.ticket.projectId).toBe(project.id);
@@ -187,6 +191,7 @@ describe("Tickets Integration Tests", () => {
 
       expect(response.body.ticket.title).toBe(ticketData.title);
       expect(response.body.ticket.description).toBeNull();
+      expect(response.body.ticket.acceptanceCriteria).toEqual([]);
       expect(response.body.ticket.status).toBe("todo");
       expect(response.body.ticket.priority).toBe("medium");
     });
@@ -285,9 +290,15 @@ describe("Tickets Integration Tests", () => {
       expect(response.body.tickets[0].description).toContain(
         "First bulk ticket"
       );
-      expect(response.body.tickets[0].description).toContain("Criteria 1");
+      expect(response.body.tickets[0].acceptanceCriteria).toEqual([
+        "Criteria 1",
+        "Criteria 2",
+      ]);
       expect(response.body.tickets[1].title).toBe("Bulk Ticket 2");
       expect(response.body.tickets[1].priority).toBe("low");
+      expect(response.body.tickets[1].acceptanceCriteria).toEqual([
+        "Criteria 3",
+      ]);
     });
 
     it("should return 400 for invalid bulk data", async () => {
@@ -335,6 +346,7 @@ describe("Tickets Integration Tests", () => {
       const updateData = {
         title: "Updated Ticket",
         description: "Updated description",
+        acceptanceCriteria: ["Updated criterion"],
         status: "done",
         priority: "low",
       };
@@ -347,6 +359,9 @@ describe("Tickets Integration Tests", () => {
 
       expect(response.body.ticket.title).toBe(updateData.title);
       expect(response.body.ticket.description).toBe(updateData.description);
+      expect(response.body.ticket.acceptanceCriteria).toEqual(
+        updateData.acceptanceCriteria
+      );
       expect(response.body.ticket.status).toBe(updateData.status);
       expect(response.body.ticket.priority).toBe(updateData.priority);
     });

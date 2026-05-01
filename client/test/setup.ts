@@ -34,8 +34,12 @@ vi.mock("@/lib/api", () => ({
       this.name = "ApiError";
     }
   },
+  createTicketRequest: vi.fn(),
+  deleteTicketRequest: vi.fn(),
   listTicketsRequest: vi.fn(),
   updateTicketRequest: vi.fn(),
+  breakdownTaskRequest: vi.fn(),
+  createTicketsBulkRequest: vi.fn(),
 }));
 
 // Mock Socket

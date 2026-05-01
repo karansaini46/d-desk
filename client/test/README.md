@@ -5,12 +5,14 @@ This directory contains component tests for the frontend React application using
 ## Setup
 
 ### Dependencies
+
 - **Vitest**: Modern test framework
 - **React Testing Library**: Component testing utilities
 - **jsdom**: DOM environment for testing
 - **@testing-library/user-event**: User interaction simulation
 
 ### Test Configuration
+
 - **Environment**: jsdom for browser-like testing
 - **Setup File**: `test/setup.ts` with global mocks and configurations
 - **Aliases**: `@` mapped to `src/` directory
@@ -18,33 +20,39 @@ This directory contains component tests for the frontend React application using
 ## Test Files
 
 ### Component Tests
+
 - `LoginForm.test.tsx` - Tests for the login form component
-- `TicketCard.test.tsx` - Tests for the ticket card component  
+- `TicketCard.test.tsx` - Tests for the ticket card component
 - `KanbanColumn.test.tsx` - Tests for the kanban column component
 
 ## Running Tests
 
 ### All Tests
+
 ```bash
 pnpm test
 ```
 
 ### Watch Mode
+
 ```bash
 pnpm test --watch
 ```
 
 ### Single Run
+
 ```bash
 pnpm test:run
 ```
 
 ### Test UI
+
 ```bash
 pnpm test:ui
 ```
 
 ### Coverage Report
+
 ```bash
 pnpm test:coverage
 ```
@@ -52,6 +60,7 @@ pnpm test:coverage
 ## Test Coverage
 
 ### LoginForm Component
+
 - ✅ Form rendering and elements
 - ✅ Email validation (required, format, blur)
 - ✅ Password validation (required)
@@ -62,6 +71,7 @@ pnpm test:coverage
 - ✅ Error clearing on user input
 
 ### TicketCard Component
+
 - ✅ Ticket title rendering
 - ✅ Priority badge rendering (low, medium, high)
 - ✅ Description rendering (when present/absent)
@@ -72,6 +82,7 @@ pnpm test:coverage
 - ✅ Accessibility attributes
 
 ### KanbanColumn Component
+
 - ✅ Column title rendering
 - ✅ Ticket count badge
 - ✅ Empty state handling
@@ -84,6 +95,7 @@ pnpm test:coverage
 ## Mocking Strategy
 
 ### Global Mocks (setup.ts)
+
 - **React Router**: Navigation hooks and Link component
 - **Auth Context**: Authentication state and methods
 - **API Layer**: HTTP requests and error handling
@@ -93,12 +105,14 @@ pnpm test:coverage
 - **Window.matchMedia**: Responsive design queries
 
 ### Component-Specific Mocks
+
 - Each test file includes specific mocks for the component's dependencies
 - Mocks are configured to provide realistic behavior while avoiding external dependencies
 
 ## Writing New Tests
 
 ### Test Structure
+
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -118,6 +132,7 @@ describe('ComponentToTest', () => {
 ```
 
 ### Best Practices
+
 1. **User-centric testing**: Test from user perspective
 2. **Behavior verification**: Focus on what users see and do
 3. **Accessibility**: Include keyboard navigation and screen reader tests
@@ -126,6 +141,7 @@ describe('ComponentToTest', () => {
 6. **Mocking**: Mock external dependencies, not implementation details
 
 ### Test Naming
+
 - Use descriptive test names that explain the behavior
 - Follow "should [expected behavior] when [condition]" pattern
 - Group related tests in describe blocks
@@ -133,6 +149,7 @@ describe('ComponentToTest', () => {
 ## CI/CD Integration
 
 The frontend tests are configured to run in CI/CD pipelines:
+
 - Automatic test execution on pull requests
 - Coverage reporting for quality metrics
 - Parallel execution for faster feedback
@@ -140,12 +157,14 @@ The frontend tests are configured to run in CI/CD pipelines:
 ## Troubleshooting
 
 ### Common Issues
+
 1. **Import errors**: Check alias configuration in vitest.config.ts
 2. **Mock failures**: Verify mock setup in test/setup.ts
 3. **Async tests**: Use proper async/await and waitFor utilities
 4. **React warnings**: Ensure proper cleanup and unmounting
 
 ### Debugging
+
 - Use `screen.debug()` to inspect rendered output
 - Use `vi.fn()` to track function calls
 - Use `console.log` for temporary debugging in tests

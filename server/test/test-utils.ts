@@ -23,6 +23,7 @@ export interface TestTicket {
   id: string;
   title: string;
   description?: string;
+  acceptanceCriteria?: string[];
   status: "todo" | "in-progress" | "done";
   priority: "low" | "medium" | "high";
   projectId: string;
@@ -95,6 +96,7 @@ export async function createTestTicket(
   const defaultTicket = {
     title: "Test Ticket",
     description: "A test ticket",
+    acceptanceCriteria: [],
     status: "todo" as const,
     priority: "medium" as const,
   };
@@ -105,6 +107,7 @@ export async function createTestTicket(
     data: {
       title: ticketToCreate.title,
       description: ticketToCreate.description,
+      acceptanceCriteria: ticketToCreate.acceptanceCriteria,
       status:
         ticketToCreate.status === "todo"
           ? "TODO"
@@ -126,6 +129,7 @@ export async function createTestTicket(
     id: ticket.id,
     title: ticket.title,
     description: ticket.description || undefined,
+    acceptanceCriteria: ticket.acceptanceCriteria,
     status:
       ticket.status === "TODO"
         ? "todo"

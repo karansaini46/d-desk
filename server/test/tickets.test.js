@@ -57,6 +57,7 @@ function createPrismaStub() {
       id: "ticket-1",
       title: "Initial triage",
       description: "Review the incoming issue.",
+      acceptanceCriteria: ["Customer impact is understood"],
       status: "TODO",
       priority: "MEDIUM",
       projectId: "project-1",
@@ -68,6 +69,7 @@ function createPrismaStub() {
       id: "ticket-2",
       title: "Private task",
       description: null,
+      acceptanceCriteria: [],
       status: "DONE",
       priority: "LOW",
       projectId: "project-2",
@@ -134,6 +136,7 @@ function createPrismaStub() {
           id: `ticket-${tickets.length + 1}`,
           title: data.title,
           description: data.description,
+          acceptanceCriteria: data.acceptanceCriteria ?? [],
           status: data.status,
           priority: data.priority,
           projectId: data.projectId,
@@ -156,6 +159,7 @@ function createPrismaStub() {
             id: item.id,
             title: item.title,
             description: item.description ?? null,
+            acceptanceCriteria: item.acceptanceCriteria ?? [],
             status: item.status ?? "TODO",
             priority: item.priority ?? "MEDIUM",
             projectId: item.projectId,
@@ -359,6 +363,10 @@ test("POST /projects/:id/tickets creates a ticket with status, priority, and ass
     body: {
       title: " Escalate account issue ",
       description: " Customer needs follow-up. ",
+      acceptanceCriteria: [
+        "Owner has a clear next step",
+        "Support note is visible internally",
+      ],
       status: "in-progress",
       priority: "high",
       assigneeId: "user-2",
@@ -371,6 +379,10 @@ test("POST /projects/:id/tickets creates a ticket with status, priority, and ass
   assert.equal(response.statusCode, 201);
   assert.equal(response.body.ticket.title, "Escalate account issue");
   assert.equal(response.body.ticket.description, "Customer needs follow-up.");
+  assert.deepEqual(response.body.ticket.acceptanceCriteria, [
+    "Owner has a clear next step",
+    "Support note is visible internally",
+  ]);
   assert.equal(response.body.ticket.status, "in-progress");
   assert.equal(response.body.ticket.priority, "high");
   assert.equal(response.body.ticket.assigneeId, "user-2");
@@ -425,17 +437,19 @@ test("POST /projects/:id/tickets/bulk creates tickets in one batch and emits eve
   assert.equal(createManyCalls[0][0].assigneeId, null);
   assert.equal(
     createManyCalls[0][0].description,
-    [
-      "Prepare customer-facing copy.",
-      "",
-      "Acceptance criteria:",
-      "- Notice explains the balance",
-      "- Review is requested before sending",
-    ].join("\n")
+    "Prepare customer-facing copy."
   );
+  assert.deepEqual(createManyCalls[0][0].acceptanceCriteria, [
+    "Notice explains the balance",
+    "Review is requested before sending",
+  ]);
   assert.equal(response.body.tickets[0].title, "Draft billing notice");
   assert.equal(response.body.tickets[0].status, "todo");
   assert.equal(response.body.tickets[0].priority, "high");
+  assert.deepEqual(response.body.tickets[0].acceptanceCriteria, [
+    "Notice explains the balance",
+    "Review is requested before sending",
+  ]);
   assert.equal(response.body.tickets[1].title, "Confirm account owner");
   assert.deepEqual(socketServer.events, [
     {
@@ -598,6 +612,7 @@ test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () =>
     },
     body: {
       title: "Updated triage",
+      acceptanceCriteria: ["Issue is reproduced", "Resolution is documented"],
       status: "done",
       priority: "low",
       assigneeId: null,
@@ -609,6 +624,10 @@ test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () =>
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.ticket.title, "Updated triage");
+  assert.deepEqual(response.body.ticket.acceptanceCriteria, [
+    "Issue is reproduced",
+    "Resolution is documented",
+  ]);
   assert.equal(response.body.ticket.status, "done");
   assert.equal(response.body.ticket.priority, "low");
   assert.equal(response.body.ticket.assigneeId, null);
@@ -677,22 +696,7 @@ test("DELETE /projects/:id/tickets/:ticketId deletes a nested ticket", async () 
       room: "project:project-1",
       payload: {
         projectId: "project-1",
-        ticket: {
-          id: "ticket-1",
-          title: "Initial triage",
-          description: "Review the incoming issue.",
-          status: "todo",
-          priority: "medium",
-          projectId: "project-1",
-          assigneeId: "user-2",
-          assignee: {
-            id: "user-2",
-            email: "assignee@example.com",
-            name: "Assignee",
-          },
-          createdAt: createDate(1),
-          updatedAt: createDate(1),
-        },
+        ticketId: "ticket-1",
       },
     },
   ]);

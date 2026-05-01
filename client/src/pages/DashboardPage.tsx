@@ -22,6 +22,7 @@ const priorities: TicketPriority[] = ["low", "medium", "high"];
 type TicketDraft = {
   title: string;
   description: string;
+  acceptanceCriteriaText: string;
   status: TicketStatus;
   priority: TicketPriority;
 };
@@ -59,6 +60,7 @@ function getDraft(ticket: Ticket): TicketDraft {
   return {
     title: ticket.title,
     description: ticket.description ?? "",
+    acceptanceCriteriaText: ticket.acceptanceCriteria.join("\n"),
     status: ticket.status,
     priority: ticket.priority,
   };
@@ -69,12 +71,30 @@ function normalizeDraft(draft: TicketDraft): TicketDraft {
     ...draft,
     title: draft.title.trim(),
     description: draft.description.trim(),
+    acceptanceCriteriaText: draft.acceptanceCriteriaText.trim(),
   };
+}
+
+function getAcceptanceCriteriaFromText(value: string): string[] {
+  return value
+    .split("\n")
+    .map((criterion) => criterion.trim())
+    .filter(Boolean);
+}
+
+function areStringArraysEqual(left: string[], right: string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
 }
 
 function getPatch(draft: TicketDraft, ticket: Ticket): UpdateTicketPayload {
   const normalized = normalizeDraft(draft);
   const description = normalized.description || null;
+  const acceptanceCriteria = getAcceptanceCriteriaFromText(
+    normalized.acceptanceCriteriaText
+  );
   const patch: UpdateTicketPayload = {};
 
   if (normalized.title && normalized.title !== ticket.title) {
@@ -83,6 +103,10 @@ function getPatch(draft: TicketDraft, ticket: Ticket): UpdateTicketPayload {
 
   if (description !== ticket.description) {
     patch.description = description;
+  }
+
+  if (!areStringArraysEqual(acceptanceCriteria, ticket.acceptanceCriteria)) {
+    patch.acceptanceCriteria = acceptanceCriteria;
   }
 
   if (normalized.status !== ticket.status) {
@@ -250,6 +274,23 @@ function TicketPanel({
                 }))
               }
               value={draft.description}
+            />
+          </label>
+
+          <label className="flex flex-col gap-2 text-sm font-medium text-slate-200">
+            Acceptance criteria
+            <textarea
+              className="min-h-32 resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm leading-6 text-white outline-none transition placeholder:text-slate-500 focus:border-teal-300"
+              maxLength={1200}
+              onBlur={handleBlur}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  acceptanceCriteriaText: event.target.value,
+                }))
+              }
+              placeholder="One criterion per line"
+              value={draft.acceptanceCriteriaText}
             />
           </label>
 
@@ -709,6 +750,14 @@ export function DashboardPage() {
                             <span className="mt-2 line-clamp-3 min-h-14 text-sm leading-6 text-slate-400">
                               {ticket.description || "No description added."}
                             </span>
+                            {ticket.acceptanceCriteria.length > 0 ? (
+                              <span className="mt-3 block text-xs font-medium text-teal-200">
+                                {ticket.acceptanceCriteria.length} acceptance{" "}
+                                {ticket.acceptanceCriteria.length === 1
+                                  ? "criterion"
+                                  : "criteria"}
+                              </span>
+                            ) : null}
                             <span className="mt-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
                               <span className="rounded-full bg-slate-800 px-2.5 py-1 text-slate-200">
                                 {label(ticket.priority)}

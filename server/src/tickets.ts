@@ -61,12 +61,20 @@ const ticketPrioritySchema = z.enum(
   ["low", "medium", "high"],
   "priority must be one of: low, medium, high."
 );
+const acceptanceCriteriaSchema = z.array(
+  z
+    .string("acceptanceCriteria must be an array of strings.")
+    .trim()
+    .min(1, "acceptanceCriteria cannot include empty items."),
+  "acceptanceCriteria must be an array of strings."
+);
 const nullableStringSchema = (message: string) =>
   z.string().trim().min(1, message).nullable().optional();
 
 const createTicketBodySchema = z.object({
   title: z.string("title is required.").trim().min(1, "title is required."),
   description: z.string("description must be a string.").optional(),
+  acceptanceCriteria: acceptanceCriteriaSchema.optional(),
   status: ticketStatusSchema.optional(),
   priority: ticketPrioritySchema.optional(),
   assigneeId: nullableStringSchema("assigneeId must be a string or null."),
@@ -81,10 +89,7 @@ const bulkTicketBodySchema = z
           .min(1, "title is required."),
         description: z.string("description must be a string."),
         priority: ticketPrioritySchema,
-        acceptanceCriteria: z.array(
-          z.string("acceptanceCriteria must be an array of strings."),
-          "acceptanceCriteria must be an array of strings."
-        ),
+        acceptanceCriteria: acceptanceCriteriaSchema,
       },
       "each ticket must be an object."
     ),
@@ -101,6 +106,7 @@ const updateTicketBodySchema = z.object({
     .string("description must be a string or null.")
     .nullable()
     .optional(),
+  acceptanceCriteria: acceptanceCriteriaSchema.optional(),
   status: ticketStatusSchema.optional(),
   priority: ticketPrioritySchema.optional(),
   assigneeId: nullableStringSchema("assigneeId must be a string or null."),
@@ -174,6 +180,7 @@ function serializeTicket(ticket: TicketWithAssignee) {
     id: ticket.id,
     title: ticket.title,
     description: ticket.description,
+    acceptanceCriteria: ticket.acceptanceCriteria ?? [],
     status: statusByModel[ticket.status],
     priority: priorityByModel[ticket.priority],
     projectId: ticket.projectId,
@@ -234,26 +241,12 @@ async function validateAssigneeId(
   return true;
 }
 
-function formatTicketDescription(
-  description: string,
-  acceptanceCriteria: string[]
-): string | null {
-  const trimmedDescription = description.trim();
-  const criteria = acceptanceCriteria
+function normalizeAcceptanceCriteria(
+  acceptanceCriteria: string[] | undefined
+): string[] {
+  return (acceptanceCriteria ?? [])
     .map((criterion) => criterion.trim())
     .filter(Boolean);
-
-  if (criteria.length === 0) {
-    return trimmedDescription || null;
-  }
-
-  const criteriaList = criteria.map((criterion) => `- ${criterion}`).join("\n");
-
-  if (!trimmedDescription) {
-    return `Acceptance criteria:\n${criteriaList}`;
-  }
-
-  return `${trimmedDescription}\n\nAcceptance criteria:\n${criteriaList}`;
 }
 
 export async function listTickets(
@@ -330,6 +323,7 @@ export async function createTicket(
     data: {
       title: body.title.trim(),
       description: body.description?.trim() || null,
+      acceptanceCriteria: normalizeAcceptanceCriteria(body.acceptanceCriteria),
       status: status ?? TicketStatus.TODO,
       priority: priority ?? TicketPriority.MEDIUM,
       projectId: project.id,
@@ -381,8 +375,8 @@ export async function createTicketsBulk(
     ticketData.push({
       id: randomUUID(),
       title: ticketBody.title.trim(),
-      description: formatTicketDescription(
-        ticketBody.description,
+      description: ticketBody.description.trim() || null,
+      acceptanceCriteria: normalizeAcceptanceCriteria(
         ticketBody.acceptanceCriteria
       ),
       status: TicketStatus.TODO,
@@ -451,6 +445,7 @@ export async function updateTicket(
   const data: Partial<{
     title: string;
     description: string | null;
+    acceptanceCriteria: string[];
     status: TicketStatus;
     priority: TicketPriority;
     assigneeId: string | null;
@@ -462,6 +457,12 @@ export async function updateTicket(
 
   if (body.description !== undefined) {
     data.description = body.description?.trim() || null;
+  }
+
+  if (body.acceptanceCriteria !== undefined) {
+    data.acceptanceCriteria = normalizeAcceptanceCriteria(
+      body.acceptanceCriteria
+    );
   }
 
   if (body.status !== undefined) {
@@ -565,15 +566,13 @@ export async function deleteTicket(
     return;
   }
 
-  const serializedTicket = serializeTicket(existingTicket);
-
   await prisma.ticket.delete({
     where: { id: existingTicket.id },
   });
 
   emitTicketDeleted(getSocketServer(request), {
     projectId: project.id,
-    ticket: serializedTicket,
+    ticketId: existingTicket.id,
   });
 
   response.status(204).send();

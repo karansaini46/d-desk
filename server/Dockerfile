@@ -15,7 +15,7 @@ COPY server/package.json ./server/
 COPY client/package.json ./client/
 
 # Install dependencies
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --frozen-lockfile
 
 # Copy source code
 COPY . .

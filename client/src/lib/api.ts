@@ -3,6 +3,7 @@ import axios, {
   type AxiosInstance,
   type InternalAxiosRequestConfig,
 } from "axios";
+import { disconnectSocket, setSocketAuthToken } from "@/lib/socket";
 
 export type AuthUser = {
   id: string;
@@ -47,6 +48,7 @@ export type Ticket = {
   id: string;
   title: string;
   description: string | null;
+  acceptanceCriteria: string[];
   status: TicketStatus;
   priority: TicketPriority;
   projectId: string;
@@ -59,6 +61,7 @@ export type Ticket = {
 export type UpdateTicketPayload = Partial<{
   title: string;
   description: string | null;
+  acceptanceCriteria: string[];
   status: TicketStatus;
   priority: TicketPriority;
 }>;
@@ -66,6 +69,7 @@ export type UpdateTicketPayload = Partial<{
 export type CreateTicketPayload = {
   title: string;
   description?: string | null;
+  acceptanceCriteria?: string[];
   status?: TicketStatus;
   priority?: TicketPriority;
   assigneeId?: string | null;
@@ -97,6 +101,7 @@ export class ApiError extends Error {
 }
 
 export const api: AxiosInstance = axios.create({
+  baseURL: import.meta.env.VITE_API_URL as string | undefined,
   withCredentials: true,
 });
 
@@ -105,6 +110,12 @@ let refreshPromise: Promise<AuthResponse> | null = null;
 
 export function setApiAccessToken(token: string | null): void {
   accessToken = token;
+
+  if (token) {
+    setSocketAuthToken(token);
+  } else {
+    disconnectSocket();
+  }
 }
 
 function shouldSkipAuthRefresh(url: string | undefined): boolean {
@@ -311,6 +322,20 @@ export async function updateTicketRequest({
     return response.data.ticket;
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to update ticket."));
+  }
+}
+
+export async function deleteTicketRequest({
+  projectId,
+  ticketId,
+}: {
+  projectId: string;
+  ticketId: string;
+}): Promise<void> {
+  try {
+    await api.delete(`/projects/${projectId}/tickets/${ticketId}`);
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to delete ticket."));
   }
 }
 

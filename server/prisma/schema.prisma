@@ -66,6 +66,7 @@ model Ticket {
   id          String       @id @default(cuid())
   title       String
   description String?
+  acceptanceCriteria String[] @default([])
   status      TicketStatus @default(TODO)
   priority    TicketPriority @default(MEDIUM)
   projectId   String

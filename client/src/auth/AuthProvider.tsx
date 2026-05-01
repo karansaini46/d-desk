@@ -14,7 +14,7 @@ import {
   setApiAccessToken,
   type AuthUser,
 } from "@/lib/api";
-import { disconnectSocket, setSocketAuthToken } from "@/lib/socket";
+import { disconnectSocket } from "@/lib/socket";
 
 type LoginPayload = {
   email: string;
@@ -48,7 +48,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(response.user);
     setAccessToken(response.tokens.accessToken);
     setApiAccessToken(response.tokens.accessToken);
-    setSocketAuthToken(response.tokens.accessToken);
   }, []);
 
   useEffect(() => {

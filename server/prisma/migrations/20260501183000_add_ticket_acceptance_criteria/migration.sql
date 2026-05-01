@@ -1,0 +1,1 @@
+ALTER TABLE "Ticket" ADD COLUMN "acceptanceCriteria" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
