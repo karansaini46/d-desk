@@ -63,6 +63,21 @@ export type UpdateTicketPayload = Partial<{
   priority: TicketPriority;
 }>;
 
+export type CreateTicketPayload = {
+  title: string;
+  description?: string | null;
+  status?: TicketStatus;
+  priority?: TicketPriority;
+  assigneeId?: string | null;
+};
+
+export type TaskBreakdownItem = {
+  title: string;
+  description: string;
+  priority: TicketPriority;
+  acceptanceCriteria: string[];
+};
+
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retry?: boolean;
 };
@@ -231,6 +246,24 @@ export async function listTicketsRequest(projectId: string): Promise<Ticket[]> {
   }
 }
 
+export async function createTicketRequest({
+  projectId,
+  payload,
+}: {
+  projectId: string;
+  payload: CreateTicketPayload;
+}): Promise<Ticket> {
+  try {
+    const response = await api.post<{ ticket: Ticket }>(
+      `/projects/${projectId}/tickets`,
+      payload
+    );
+    return response.data.ticket;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to create ticket."));
+  }
+}
+
 export async function updateTicketRequest({
   projectId,
   ticketId,
@@ -248,5 +281,23 @@ export async function updateTicketRequest({
     return response.data.ticket;
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to update ticket."));
+  }
+}
+
+export async function breakdownTaskRequest(
+  description: string,
+  signal?: AbortSignal
+): Promise<TaskBreakdownItem[]> {
+  try {
+    const response = await api.post<TaskBreakdownItem[]>(
+      "/ai/breakdown",
+      {
+        description,
+      },
+      { signal }
+    );
+    return response.data;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to break down task."));
   }
 }

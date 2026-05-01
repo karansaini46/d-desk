@@ -12,6 +12,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      "/ai": "http://localhost:3001",
       "/auth": "http://localhost:3001",
       "/projects": "http://localhost:3001",
     },
