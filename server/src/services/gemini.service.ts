@@ -7,7 +7,7 @@ const taskBreakdownSchema = z
       title: z.string().min(1),
       description: z.string().min(1),
       priority: z.string().min(1),
-      acceptanceCriteria: z.array(z.string().min(1)).min(1),
+      acceptanceCriteria: z.array(z.string().min(1)).min(3).max(5),
     })
   )
   .min(3)
@@ -50,7 +50,7 @@ export async function breakdownTask(
     "Create 3 to 5 sub-tasks for this task description.",
     "Each sub-task must include title, description, priority, and acceptanceCriteria.",
     "priority must be one of low, medium, or high.",
-    "acceptanceCriteria must be an array of clear verification statements.",
+    "acceptanceCriteria must be an array of 3 to 5 clear verification statements.",
     `Task description: ${description}`,
   ].join("\n");
   const result = await model.generateContent(prompt);

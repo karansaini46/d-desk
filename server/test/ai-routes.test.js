@@ -13,19 +13,31 @@ const breakdownItems = [
     title: "Create the page structure",
     description: "Build the main layout for the login view.",
     priority: "high",
-    acceptanceCriteria: ["The page renders username and password inputs."],
+    acceptanceCriteria: [
+      "The page renders username and password inputs.",
+      "The form layout works on desktop and mobile widths.",
+      "The submit button is visible without scrolling.",
+    ],
   },
   {
     title: "Add form validation",
     description: "Validate required fields before submitting.",
     priority: "high",
-    acceptanceCriteria: ["Empty fields show validation messages."],
+    acceptanceCriteria: [
+      "Empty fields show validation messages.",
+      "Invalid email input prevents submission.",
+      "Validation messages clear after valid input is entered.",
+    ],
   },
   {
     title: "Connect submission",
     description: "Submit credentials to the server endpoint.",
     priority: "medium",
-    acceptanceCriteria: ["Successful login stores the access token."],
+    acceptanceCriteria: [
+      "Successful login stores the access token.",
+      "Invalid credentials show a server error message.",
+      "The submit button is disabled while the request is in progress.",
+    ],
   },
 ];
 
@@ -123,6 +135,8 @@ test("POST /ai/breakdown returns structured sub-tasks", async () => {
       assert.equal(typeof item.description, "string");
       assert.equal(typeof item.priority, "string");
       assert(Array.isArray(item.acceptanceCriteria));
+      assert(item.acceptanceCriteria.length >= 3);
+      assert(item.acceptanceCriteria.length <= 5);
     }
   } finally {
     await server.close();
