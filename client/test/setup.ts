@@ -1,16 +1,22 @@
-import '@testing-library/jest-dom'
-import { vi } from 'vitest'
-import React from 'react'
+import "@testing-library/jest-dom";
+import { vi } from "vitest";
+import React from "react";
+
+type LinkProps = React.AnchorHTMLAttributes<HTMLAnchorElement> & {
+  children: React.ReactNode;
+  to: string;
+};
 
 // Mock React Router
-vi.mock('react-router-dom', () => ({
-  Link: ({ children, to, ...props }: any) => React.createElement('a', { href: to, ...props }, children),
+vi.mock("react-router-dom", () => ({
+  Link: ({ children, to, ...props }: LinkProps) =>
+    React.createElement("a", { href: to, ...props }, children),
   useLocation: () => ({ state: null }),
   useNavigate: () => vi.fn(),
-}))
+}));
 
 // Mock Auth context
-vi.mock('@/auth/useAuth', () => ({
+vi.mock("@/auth/useAuth", () => ({
   useAuth: () => ({
     login: vi.fn(),
     register: vi.fn(),
@@ -18,58 +24,59 @@ vi.mock('@/auth/useAuth', () => ({
     user: null,
     isLoading: false,
   }),
-}))
+}));
 
 // Mock API
-vi.mock('@/lib/api', () => ({
+vi.mock("@/lib/api", () => ({
   ApiError: class extends Error {
     constructor(message: string) {
-      super(message)
-      this.name = 'ApiError'
+      super(message);
+      this.name = "ApiError";
     }
   },
   listTicketsRequest: vi.fn(),
   updateTicketRequest: vi.fn(),
-}))
+}));
 
 // Mock Socket
-vi.mock('@/lib/socket', () => ({
+vi.mock("@/lib/socket", () => ({
   ensureSocketConnection: vi.fn(),
   joinProjectRoom: vi.fn(),
   leaveProjectRoom: vi.fn(),
-}))
+}));
 
 // Mock DnD Kit
-vi.mock('@dnd-kit/core', () => ({
-  DndContext: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children),
+vi.mock("@dnd-kit/core", () => ({
+  DndContext: ({ children }: { children: React.ReactNode }) =>
+    React.createElement("div", null, children),
   PointerSensor: vi.fn(),
   closestCenter: vi.fn(),
-  useDraggable: ({ id }: { id: string }) => ({
+  useDraggable: vi.fn(() => ({
     attributes: {},
     listeners: {},
     setNodeRef: vi.fn(),
     transform: null,
-  }),
-  useDroppable: ({ id }: { id: string }) => ({
+  })),
+  useDroppable: vi.fn(() => ({
     isOver: false,
     setNodeRef: vi.fn(),
-  }),
+  })),
   useSensor: vi.fn(),
   useSensors: vi.fn(),
-}))
+}));
 
 // Mock React Query
-vi.mock('@tanstack/react-query', () => ({
+vi.mock("@tanstack/react-query", () => ({
   useQuery: vi.fn(),
   useMutation: vi.fn(),
   useQueryClient: vi.fn(() => ({
     invalidateQueries: vi.fn(),
     refetchQueries: vi.fn(),
   })),
-}))
+}));
 
 // Global test setup
-Object.defineProperty(window, 'matchMedia', {
+Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: vi.fn().mockImplementation((query: string) => ({
     matches: false,
@@ -81,4 +88,4 @@ Object.defineProperty(window, 'matchMedia', {
     removeEventListener: vi.fn(),
     dispatchEvent: vi.fn(),
   })),
-})
+});

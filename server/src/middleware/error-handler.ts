@@ -1,5 +1,5 @@
 import { type Request, type Response, type NextFunction } from "express";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client.ts";
 
 export interface ApiError extends Error {
   statusCode?: number;
@@ -71,7 +71,7 @@ export function errorHandler(
     statusCode = 500;
     message = "Database initialization failed";
     code = "DB_INIT_ERROR";
-  } else if (err instanceof Prisma.PrismaClientTransactionError) {
+  } else if (err.name === "PrismaClientTransactionError") {
     statusCode = 500;
     message = "Database transaction failed";
     code = "TRANSACTION_ERROR";
@@ -116,7 +116,11 @@ export function errorHandler(
   res.status(statusCode).json(errorResponse);
 }
 
-export function createError(message: string, statusCode: number = 500, code?: string): ApiError {
+export function createError(
+  message: string,
+  statusCode: number = 500,
+  code?: string
+): ApiError {
   const error = new Error(message) as ApiError;
   error.statusCode = statusCode;
   error.code = code;

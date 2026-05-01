@@ -12,7 +12,11 @@
     "format:check": "prettier . --check",
     "prepare": "husky",
     "build": "pnpm -r build",
-    "test": "pnpm -r test"
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:backend": "pnpm --filter server test",
+    "test:frontend": "pnpm --filter client test",
+    "ci:checks": "concurrently --kill-others-on-fail --success all -n lint,typecheck,backend,frontend \"pnpm run lint\" \"pnpm run typecheck\" \"pnpm run test:backend\" \"pnpm run test:frontend\""
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

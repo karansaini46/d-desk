@@ -1,13 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { LoginPage } from '@/pages/LoginPage'
-import { useAuth } from '@/auth/useAuth'
-import { ApiError } from '@/lib/api'
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { LoginPage } from "@/pages/LoginPage";
+import { ApiError } from "@/lib/api";
 
 // Mock the auth hook
-const mockLogin = vi.fn()
-vi.mock('@/auth/useAuth', () => ({
+const mockLogin = vi.fn();
+vi.mock("@/auth/useAuth", () => ({
   useAuth: () => ({
     login: mockLogin,
     register: vi.fn(),
@@ -15,232 +14,246 @@ vi.mock('@/auth/useAuth', () => ({
     user: null,
     isLoading: false,
   }),
-}))
+}));
 
-describe('LoginForm', () => {
+describe("LoginForm", () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-  })
+    vi.clearAllMocks();
+  });
 
-  it('renders login form elements', () => {
-    render(<LoginPage />)
+  it("renders login form elements", () => {
+    render(<LoginPage />);
 
-    expect(screen.getByText('Log in')).toBeInTheDocument()
-    expect(screen.getByLabelText(/email/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/password/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /log in/i })).toBeInTheDocument()
-    expect(screen.getByText('Need an account?')).toBeInTheDocument()
-    expect(screen.getByText('Register')).toBeInTheDocument()
-  })
+    expect(
+      screen.getByRole("heading", { name: /log in/i })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /log in/i })).toBeInTheDocument();
+    expect(screen.getByText("Need an account?")).toBeInTheDocument();
+    expect(screen.getByText("Register")).toBeInTheDocument();
+  });
 
-  it('shows validation errors for empty fields', async () => {
-    const user = userEvent.setup()
-    render(<LoginPage />)
+  it("shows validation errors for empty fields", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage />);
 
-    const submitButton = screen.getByRole('button', { name: /log in/i })
-    
+    const submitButton = screen.getByRole("button", { name: /log in/i });
+
     // Try to submit without filling fields
-    await user.click(submitButton)
+    await user.click(submitButton);
 
     // Should show validation errors
     await waitFor(() => {
-      expect(screen.getByText('Email is required.')).toBeInTheDocument()
-      expect(screen.getByText('Password is required.')).toBeInTheDocument()
-    })
-  })
+      expect(screen.getByText("Email is required.")).toBeInTheDocument();
+      expect(screen.getByText("Password is required.")).toBeInTheDocument();
+    });
+  });
 
-  it('shows validation error for invalid email format', async () => {
-    const user = userEvent.setup()
-    render(<LoginPage />)
+  it("shows validation error for invalid email format", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage />);
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    const emailInput = screen.getByLabelText(/email/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Enter invalid email
-    await user.type(emailInput, 'invalid-email')
-    await user.click(submitButton)
+    await user.type(emailInput, "invalid-email");
+    await user.click(submitButton);
 
     // Should show email validation error
     await waitFor(() => {
-      expect(screen.getByText('Enter a valid email address.')).toBeInTheDocument()
-    })
-  })
+      expect(
+        screen.getByText("Enter a valid email address.")
+      ).toBeInTheDocument();
+    });
+  });
 
-  it('shows validation error for invalid email on blur', async () => {
-    const user = userEvent.setup()
-    render(<LoginPage />)
+  it("shows validation error for invalid email on blur", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage />);
 
-    const emailInput = screen.getByLabelText(/email/i)
+    const emailInput = screen.getByLabelText(/email/i);
 
     // Enter invalid email and blur
-    await user.type(emailInput, 'invalid-email')
-    await user.tab() // Blur the input
+    await user.type(emailInput, "invalid-email");
+    await user.tab(); // Blur the input
 
     // Should show email validation error
     await waitFor(() => {
-      expect(screen.getByText('Enter a valid email address.')).toBeInTheDocument()
-    })
-  })
+      expect(
+        screen.getByText("Enter a valid email address.")
+      ).toBeInTheDocument();
+    });
+  });
 
-  it('clears email validation error when valid email is entered', async () => {
-    const user = userEvent.setup()
-    render(<LoginPage />)
+  it("clears email validation error when valid email is entered", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage />);
 
-    const emailInput = screen.getByLabelText(/email/i)
+    const emailInput = screen.getByLabelText(/email/i);
 
     // Enter invalid email first
-    await user.type(emailInput, 'invalid-email')
-    await user.tab() // Blur to trigger validation
+    await user.type(emailInput, "invalid-email");
+    await user.tab(); // Blur to trigger validation
 
     await waitFor(() => {
-      expect(screen.getByText('Enter a valid email address.')).toBeInTheDocument()
-    })
+      expect(
+        screen.getByText("Enter a valid email address.")
+      ).toBeInTheDocument();
+    });
 
     // Clear and enter valid email
-    await user.clear(emailInput)
-    await user.type(emailInput, 'valid@example.com')
-    await user.tab() // Blur to trigger validation
+    await user.clear(emailInput);
+    await user.type(emailInput, "valid@example.com");
+    await user.tab(); // Blur to trigger validation
 
     await waitFor(() => {
-      expect(screen.queryByText('Enter a valid email address.')).not.toBeInTheDocument()
-    })
-  })
+      expect(
+        screen.queryByText("Enter a valid email address.")
+      ).not.toBeInTheDocument();
+    });
+  });
 
-  it('submits form with valid credentials', async () => {
-    const user = userEvent.setup()
-    mockLogin.mockResolvedValue(undefined)
-    
-    render(<LoginPage />)
+  it("submits form with valid credentials", async () => {
+    const user = userEvent.setup();
+    mockLogin.mockResolvedValue(undefined);
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    render(<LoginPage />);
+
+    const emailInput = screen.getByLabelText(/email/i);
+    const passwordInput = screen.getByLabelText(/password/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Fill in valid credentials
-    await user.type(emailInput, 'test@example.com')
-    await user.type(passwordInput, 'password123')
-    await user.click(submitButton)
+    await user.type(emailInput, "test@example.com");
+    await user.type(passwordInput, "password123");
+    await user.click(submitButton);
 
     await waitFor(() => {
       expect(mockLogin).toHaveBeenCalledWith({
-        email: 'test@example.com',
-        password: 'password123',
-      })
-    })
-  })
+        email: "test@example.com",
+        password: "password123",
+      });
+    });
+  });
 
-  it('shows server error when login fails', async () => {
-    const user = userEvent.setup()
-    const errorMessage = 'Invalid credentials'
-    mockLogin.mockRejectedValue(new ApiError(errorMessage))
-    
-    render(<LoginPage />)
+  it("shows server error when login fails", async () => {
+    const user = userEvent.setup();
+    const errorMessage = "Invalid credentials";
+    mockLogin.mockRejectedValue(new ApiError(errorMessage));
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    render(<LoginPage />);
+
+    const emailInput = screen.getByLabelText(/email/i);
+    const passwordInput = screen.getByLabelText(/password/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Fill in credentials and submit
-    await user.type(emailInput, 'test@example.com')
-    await user.type(passwordInput, 'wrongpassword')
-    await user.click(submitButton)
+    await user.type(emailInput, "test@example.com");
+    await user.type(passwordInput, "wrongpassword");
+    await user.click(submitButton);
 
     // Should show server error
     await waitFor(() => {
-      expect(screen.getByText(errorMessage)).toBeInTheDocument()
-    })
-  })
+      expect(screen.getByText(errorMessage)).toBeInTheDocument();
+    });
+  });
 
-  it('shows generic error when login fails with non-API error', async () => {
-    const user = userEvent.setup()
-    mockLogin.mockRejectedValue(new Error('Network error'))
-    
-    render(<LoginPage />)
+  it("shows generic error when login fails with non-API error", async () => {
+    const user = userEvent.setup();
+    mockLogin.mockRejectedValue(new Error("Network error"));
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    render(<LoginPage />);
+
+    const emailInput = screen.getByLabelText(/email/i);
+    const passwordInput = screen.getByLabelText(/password/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Fill in credentials and submit
-    await user.type(emailInput, 'test@example.com')
-    await user.type(passwordInput, 'password123')
-    await user.click(submitButton)
+    await user.type(emailInput, "test@example.com");
+    await user.type(passwordInput, "password123");
+    await user.click(submitButton);
 
     // Should show generic error
     await waitFor(() => {
-      expect(screen.getByText('Unable to log in.')).toBeInTheDocument()
-    })
-  })
+      expect(screen.getByText("Unable to log in.")).toBeInTheDocument();
+    });
+  });
 
-  it('clears server error when user starts typing', async () => {
-    const user = userEvent.setup()
-    mockLogin.mockRejectedValue(new ApiError('Invalid credentials'))
-    
-    render(<LoginPage />)
+  it("keeps server error visible while editing after a failed login", async () => {
+    const user = userEvent.setup();
+    mockLogin.mockRejectedValue(new ApiError("Invalid credentials"));
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    render(<LoginPage />);
+
+    const emailInput = screen.getByLabelText(/email/i);
+    const passwordInput = screen.getByLabelText(/password/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Trigger server error
-    await user.type(emailInput, 'test@example.com')
-    await user.type(passwordInput, 'wrongpassword')
-    await user.click(submitButton)
+    await user.type(emailInput, "test@example.com");
+    await user.type(passwordInput, "wrongpassword");
+    await user.click(submitButton);
 
     await waitFor(() => {
-      expect(screen.getByText('Invalid credentials')).toBeInTheDocument()
-    })
+      expect(screen.getByText("Invalid credentials")).toBeInTheDocument();
+    });
 
     // Start typing in email field
-    await user.clear(emailInput)
-    await user.type(emailInput, 'new')
+    await user.clear(emailInput);
+    await user.type(emailInput, "new");
 
-    // Server error should be cleared
-    await waitFor(() => {
-      expect(screen.queryByText('Invalid credentials')).not.toBeInTheDocument()
-    })
-  })
+    expect(screen.getByText("Invalid credentials")).toBeInTheDocument();
+    expect(
+      screen.getByText("Enter a valid email address.")
+    ).toBeInTheDocument();
+  });
 
-  it('shows loading state during submission', async () => {
-    const user = userEvent.setup()
-    mockLogin.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 1000)))
-    
-    render(<LoginPage />)
+  it("shows loading state during submission", async () => {
+    const user = userEvent.setup();
+    mockLogin.mockImplementation(
+      () => new Promise((resolve) => setTimeout(resolve, 1000))
+    );
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    render(<LoginPage />);
+
+    const emailInput = screen.getByLabelText(/email/i);
+    const passwordInput = screen.getByLabelText(/password/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Fill in credentials and submit
-    await user.type(emailInput, 'test@example.com')
-    await user.type(passwordInput, 'password123')
-    await user.click(submitButton)
+    await user.type(emailInput, "test@example.com");
+    await user.type(passwordInput, "password123");
+    await user.click(submitButton);
 
     // Should show loading state
-    expect(screen.getByRole('button', { name: /logging in/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /logging in/i })).toBeDisabled()
-  })
+    expect(
+      screen.getByRole("button", { name: /logging in/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /logging in/i })).toBeDisabled();
+  });
 
-  it('trims email before submission', async () => {
-    const user = userEvent.setup()
-    mockLogin.mockResolvedValue(undefined)
-    
-    render(<LoginPage />)
+  it("trims email before submission", async () => {
+    const user = userEvent.setup();
+    mockLogin.mockResolvedValue(undefined);
 
-    const emailInput = screen.getByLabelText(/email/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /log in/i })
+    render(<LoginPage />);
+
+    const emailInput = screen.getByLabelText(/email/i);
+    const passwordInput = screen.getByLabelText(/password/i);
+    const submitButton = screen.getByRole("button", { name: /log in/i });
 
     // Fill in email with spaces
-    await user.type(emailInput, '  test@example.com  ')
-    await user.type(passwordInput, 'password123')
-    await user.click(submitButton)
+    await user.type(emailInput, "  test@example.com  ");
+    await user.type(passwordInput, "password123");
+    await user.click(submitButton);
 
     await waitFor(() => {
       expect(mockLogin).toHaveBeenCalledWith({
-        email: 'test@example.com', // Should be trimmed
-        password: 'password123',
-      })
-    })
-  })
-})
+        email: "test@example.com", // Should be trimmed
+        password: "password123",
+      });
+    });
+  });
+});

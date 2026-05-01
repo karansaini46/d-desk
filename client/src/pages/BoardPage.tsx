@@ -142,7 +142,7 @@ function groupTicketsByStatus(tickets: Ticket[]) {
   );
 }
 
-function TicketCard({
+export function TicketCard({
   isDragging,
   onOpen,
   ticket,
@@ -163,6 +163,7 @@ function TicketCard({
 
   return (
     <article
+      {...attributes}
       className={`touch-none rounded-lg border border-slate-700 bg-slate-900 p-4 text-left shadow-lg shadow-slate-950/20 transition hover:border-teal-400/80 focus:outline-none focus:ring-2 focus:ring-teal-300 ${
         isDragging ? "z-10 opacity-80 ring-2 ring-teal-300" : ""
       }`}
@@ -178,7 +179,6 @@ function TicketCard({
       style={style}
       tabIndex={0}
       {...listeners}
-      {...attributes}
     >
       <div className="flex items-start justify-between gap-3">
         <h3 className="text-base font-semibold leading-snug text-white">
@@ -205,7 +205,7 @@ function TicketCard({
   );
 }
 
-function BoardColumnView({
+export function BoardColumnView({
   activeTicketId,
   column,
   onOpenTicket,
@@ -220,6 +220,7 @@ function BoardColumnView({
 
   return (
     <section
+      aria-label={column.title}
       className={`flex min-h-[32rem] w-[18rem] shrink-0 flex-col rounded-lg border bg-slate-900/70 sm:w-[20rem] lg:w-auto lg:min-w-0 ${
         isOver ? "border-teal-300" : "border-slate-800"
       }`}
