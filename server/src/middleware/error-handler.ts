@@ -10,6 +10,7 @@ export function errorHandler(
   err: ApiError,
   _req: Request,
   res: Response,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _next: NextFunction
 ): void {
   let statusCode = err.statusCode || 500;
@@ -96,7 +97,7 @@ export function errorHandler(
   const errorResponse: {
     error: string;
     code: number;
-    details?: any;
+    details?: { errorCode?: string };
     stack?: string;
   } = {
     error: message,
