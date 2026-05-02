@@ -2,6 +2,8 @@ import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const apiTarget = "http://localhost:3002";
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -12,11 +14,14 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/ai": "http://localhost:3001",
-      "/auth": "http://localhost:3001",
-      "/projects": "http://localhost:3001",
+      "/ai": apiTarget,
+      "/auth": apiTarget,
+      "/notifications": apiTarget,
+      "/projects": apiTarget,
+      "/tickets": apiTarget,
+      "/users": apiTarget,
       "/socket.io": {
-        target: "http://localhost:3001",
+        target: apiTarget,
         ws: true,
       },
     },

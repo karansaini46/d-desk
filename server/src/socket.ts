@@ -9,16 +9,43 @@ import type { PrismaClient } from "./generated/prisma/client.ts";
 
 export type TicketEventPayload = {
   id: string;
+  ticketNumber: number;
+  ticketKey: string;
   title: string;
   description: string | null;
   acceptanceCriteria: string[];
-  status: "todo" | "in-progress" | "done";
-  priority: "low" | "medium" | "high";
+  completedAcceptanceCriteria: string[];
+  labels: string[];
+  dueDate: Date | null;
+  status: "todo" | "in-progress" | "done" | "cancelled";
+  priority: "low" | "medium" | "high" | "urgent";
   projectId: string;
   assigneeId: string | null;
   assignee: AuthenticatedUser | null;
+  activities: Array<{
+    id: string;
+    message: string;
+    createdAt: Date;
+  }>;
   createdAt: Date;
   updatedAt: Date;
+};
+
+export type ProjectEventPayload = {
+  id: string;
+  name: string;
+  description: string | null;
+  updatedAt: Date;
+};
+
+export type NotificationEventPayload = {
+  id: string;
+  action: string;
+  projectName: string;
+  projectId: string | null;
+  ticketId: string | null;
+  readAt: Date | null;
+  createdAt: Date;
 };
 
 type ServerToClientEvents = {
@@ -32,6 +59,10 @@ type ServerToClientEvents = {
     ticket: TicketEventPayload;
   }) => void;
   "ticket:deleted": (payload: { projectId: string; ticketId: string }) => void;
+  "project:updated": (payload: { project: ProjectEventPayload }) => void;
+  "notification:created": (payload: {
+    notification: NotificationEventPayload;
+  }) => void;
 };
 
 type ClientToServerEvents = {
@@ -101,6 +132,10 @@ function getProjectRoom(projectId: string): string {
   return `project:${projectId}`;
 }
 
+function getUserRoom(userId: string): string {
+  return `user:${userId}`;
+}
+
 function getAllowedOrigins(): string[] {
   const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",")
     .map((origin) => origin.trim())
@@ -157,6 +192,24 @@ export function emitTicketDeleted(
     .emit("ticket:deleted", payload);
 }
 
+export function emitProjectUpdated(
+  socketServer: BoardSocketServer | undefined,
+  payload: { ownerId: string; project: ProjectEventPayload }
+): void {
+  socketServer?.to(getUserRoom(payload.ownerId)).emit("project:updated", {
+    project: payload.project,
+  });
+}
+
+export function emitNotificationCreated(
+  socketServer: BoardSocketServer | undefined,
+  payload: { userId: string; notification: NotificationEventPayload }
+): void {
+  socketServer
+    ?.to(getUserRoom(payload.userId))
+    .emit("notification:created", { notification: payload.notification });
+}
+
 export function createSocketServer(
   httpServer: HttpServer,
   prisma: PrismaClient
@@ -201,6 +254,7 @@ export function createSocketServer(
   });
 
   io.on("connection", (socket) => {
+    void socket.join(getUserRoom(socket.data.user.id));
     socket.emit("connected", { user: socket.data.user });
 
     socket.on("project:join", async ({ projectId }, acknowledge) => {

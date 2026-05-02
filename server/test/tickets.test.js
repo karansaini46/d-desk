@@ -55,9 +55,13 @@ function createPrismaStub() {
   const tickets = [
     {
       id: "ticket-1",
+      ticketNumber: 1,
       title: "Initial triage",
       description: "Review the incoming issue.",
       acceptanceCriteria: ["Customer impact is understood"],
+      completedAcceptanceCriteria: [],
+      labels: [],
+      dueDate: null,
       status: "TODO",
       priority: "MEDIUM",
       projectId: "project-1",
@@ -67,9 +71,13 @@ function createPrismaStub() {
     },
     {
       id: "ticket-2",
+      ticketNumber: 1,
       title: "Private task",
       description: null,
       acceptanceCriteria: [],
+      completedAcceptanceCriteria: [],
+      labels: [],
+      dueDate: null,
       status: "DONE",
       priority: "LOW",
       projectId: "project-2",
@@ -78,6 +86,8 @@ function createPrismaStub() {
       updatedAt: createDate(2),
     },
   ];
+  const activities = [];
+  const notifications = [];
   const createManyCalls = [];
 
   function attachAssignee(ticket) {
@@ -85,6 +95,9 @@ function createPrismaStub() {
 
     return {
       ...ticket,
+      activities: activities.filter(
+        (activity) => activity.ticketId === ticket.id
+      ),
       assignee: assignee
         ? {
             id: assignee.id,
@@ -105,6 +118,12 @@ function createPrismaStub() {
           ) ?? null
         );
       },
+      async update({ where, data }) {
+        const project = projects.find((item) => item.id === where.id);
+        Object.assign(project, data, { updatedAt: createDate(5) });
+
+        return project;
+      },
     },
     ticket: {
       async findMany({ where }) {
@@ -123,6 +142,20 @@ function createPrismaStub() {
           .sort((left, right) => left.createdAt - right.createdAt)
           .map(attachAssignee);
       },
+      async aggregate({ where }) {
+        const projectTickets = tickets.filter(
+          (ticket) => ticket.projectId === where.projectId
+        );
+
+        return {
+          _max: {
+            ticketNumber: Math.max(
+              0,
+              ...projectTickets.map((ticket) => ticket.ticketNumber ?? 0)
+            ),
+          },
+        };
+      },
       async findFirst({ where }) {
         const ticket =
           tickets.find(
@@ -131,12 +164,25 @@ function createPrismaStub() {
 
         return ticket ? attachAssignee(ticket) : null;
       },
+      async findUniqueOrThrow({ where }) {
+        const ticket = tickets.find((item) => item.id === where.id);
+
+        if (!ticket) {
+          throw new Error("not found");
+        }
+
+        return attachAssignee(ticket);
+      },
       async create({ data }) {
         const ticket = {
-          id: `ticket-${tickets.length + 1}`,
+          id: data.id ?? `ticket-${tickets.length + 1}`,
+          ticketNumber: data.ticketNumber,
           title: data.title,
           description: data.description,
           acceptanceCriteria: data.acceptanceCriteria ?? [],
+          completedAcceptanceCriteria: data.completedAcceptanceCriteria ?? [],
+          labels: data.labels ?? [],
+          dueDate: data.dueDate ?? null,
           status: data.status,
           priority: data.priority,
           projectId: data.projectId,
@@ -157,9 +203,13 @@ function createPrismaStub() {
         nextTickets.forEach((item, index) => {
           tickets.push({
             id: item.id,
+            ticketNumber: item.ticketNumber,
             title: item.title,
             description: item.description ?? null,
             acceptanceCriteria: item.acceptanceCriteria ?? [],
+            completedAcceptanceCriteria: item.completedAcceptanceCriteria ?? [],
+            labels: item.labels ?? [],
+            dueDate: item.dueDate ?? null,
             status: item.status ?? "TODO",
             priority: item.priority ?? "MEDIUM",
             projectId: item.projectId,
@@ -188,6 +238,53 @@ function createPrismaStub() {
       async findUnique({ where }) {
         return users.find((user) => user.id === where.id) ?? null;
       },
+    },
+    ticketActivity: {
+      async create({ data }) {
+        const activity = {
+          id: `activity-${activities.length + 1}`,
+          ticketId: data.ticketId,
+          message: data.message,
+          createdAt: createDate(20 + activities.length),
+        };
+
+        activities.push(activity);
+
+        return activity;
+      },
+      async createMany({ data }) {
+        data.forEach((item) => {
+          activities.push({
+            id: `activity-${activities.length + 1}`,
+            ticketId: item.ticketId,
+            message: item.message,
+            createdAt: createDate(20 + activities.length),
+          });
+        });
+
+        return { count: data.length };
+      },
+    },
+    notification: {
+      async create({ data }) {
+        const notification = {
+          id: `notification-${notifications.length + 1}`,
+          userId: data.userId,
+          projectId: data.projectId,
+          ticketId: data.ticketId,
+          action: data.action,
+          projectName: data.projectName,
+          readAt: null,
+          createdAt: createDate(30 + notifications.length),
+        };
+
+        notifications.push(notification);
+
+        return notification;
+      },
+    },
+    async $transaction(callback) {
+      return callback(prisma);
     },
   };
 
@@ -386,16 +483,19 @@ test("POST /projects/:id/tickets creates a ticket with status, priority, and ass
   assert.equal(response.body.ticket.status, "in-progress");
   assert.equal(response.body.ticket.priority, "high");
   assert.equal(response.body.ticket.assigneeId, "user-2");
-  assert.deepEqual(socketServer.events, [
-    {
-      event: "ticket:created",
-      room: "project:project-1",
-      payload: {
-        projectId: "project-1",
-        ticket: response.body.ticket,
+  assert.deepEqual(
+    socketServer.events.filter((item) => item.event === "ticket:created"),
+    [
+      {
+        event: "ticket:created",
+        room: "project:project-1",
+        payload: {
+          projectId: "project-1",
+          ticket: response.body.ticket,
+        },
       },
-    },
-  ]);
+    ]
+  );
 });
 
 test("POST /projects/:id/tickets/bulk creates tickets in one batch and emits events", async () => {
@@ -428,21 +528,7 @@ test("POST /projects/:id/tickets/bulk creates tickets in one batch and emits eve
 
   assert.equal(response.statusCode, 201);
   assert.equal(response.body.tickets.length, 2);
-  assert.equal(createManyCalls.length, 1);
-  assert.equal(createManyCalls[0].length, 2);
-  assert.equal(createManyCalls[0][0].title, "Draft billing notice");
-  assert.equal(createManyCalls[0][0].status, "TODO");
-  assert.equal(createManyCalls[0][0].priority, "HIGH");
-  assert.equal(createManyCalls[0][0].projectId, "project-1");
-  assert.equal(createManyCalls[0][0].assigneeId, null);
-  assert.equal(
-    createManyCalls[0][0].description,
-    "Prepare customer-facing copy."
-  );
-  assert.deepEqual(createManyCalls[0][0].acceptanceCriteria, [
-    "Notice explains the balance",
-    "Review is requested before sending",
-  ]);
+  assert.equal(createManyCalls.length, 0);
   assert.equal(response.body.tickets[0].title, "Draft billing notice");
   assert.equal(response.body.tickets[0].status, "todo");
   assert.equal(response.body.tickets[0].priority, "high");
@@ -451,24 +537,27 @@ test("POST /projects/:id/tickets/bulk creates tickets in one batch and emits eve
     "Review is requested before sending",
   ]);
   assert.equal(response.body.tickets[1].title, "Confirm account owner");
-  assert.deepEqual(socketServer.events, [
-    {
-      event: "ticket:created",
-      room: "project:project-1",
-      payload: {
-        projectId: "project-1",
-        ticket: response.body.tickets[0],
+  assert.deepEqual(
+    socketServer.events.filter((item) => item.event === "ticket:created"),
+    [
+      {
+        event: "ticket:created",
+        room: "project:project-1",
+        payload: {
+          projectId: "project-1",
+          ticket: response.body.tickets[0],
+        },
       },
-    },
-    {
-      event: "ticket:created",
-      room: "project:project-1",
-      payload: {
-        projectId: "project-1",
-        ticket: response.body.tickets[1],
+      {
+        event: "ticket:created",
+        room: "project:project-1",
+        payload: {
+          projectId: "project-1",
+          ticket: response.body.tickets[1],
+        },
       },
-    },
-  ]);
+    ]
+  );
 });
 
 test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", async () => {
@@ -512,12 +601,12 @@ test("POST /projects/:id/tickets/bulk rejects invalid payloads before writing", 
         {
           title: "Draft billing notice",
           description: "Prepare customer-facing copy.",
-          priority: "urgent",
+          priority: "critical",
           acceptanceCriteria: [],
         },
       ],
       field: "0.priority",
-      message: "priority must be one of: low, medium, high.",
+      message: "priority must be one of: low, medium, high, urgent.",
     },
     {
       body: [
@@ -576,7 +665,7 @@ test("POST /projects/:id/tickets rejects invalid status and priority", async () 
       "POST",
       {
         title: "New task",
-        priority: "urgent",
+        priority: "critical",
       }
     );
     const invalidStatusBody = await invalidStatusResponse.json();
@@ -586,14 +675,14 @@ test("POST /projects/:id/tickets rejects invalid status and priority", async () 
     assert.deepEqual(invalidStatusBody, {
       error: "Invalid request body.",
       fields: {
-        status: ["status must be one of: todo, in-progress, done."],
+        status: ["status must be one of: todo, in-progress, done, cancelled."],
       },
     });
     assert.equal(invalidPriorityResponse.status, 400);
     assert.deepEqual(invalidPriorityBody, {
       error: "Invalid request body.",
       fields: {
-        priority: ["priority must be one of: low, medium, high."],
+        priority: ["priority must be one of: low, medium, high, urgent."],
       },
     });
   } finally {
@@ -631,16 +720,19 @@ test("PATCH /projects/:id/tickets/:ticketId updates allowed fields", async () =>
   assert.equal(response.body.ticket.status, "done");
   assert.equal(response.body.ticket.priority, "low");
   assert.equal(response.body.ticket.assigneeId, null);
-  assert.deepEqual(socketServer.events, [
-    {
-      event: "ticket:updated",
-      room: "project:project-1",
-      payload: {
-        projectId: "project-1",
-        ticket: response.body.ticket,
+  assert.deepEqual(
+    socketServer.events.filter((item) => item.event === "ticket:updated"),
+    [
+      {
+        event: "ticket:updated",
+        room: "project:project-1",
+        payload: {
+          projectId: "project-1",
+          ticket: response.body.ticket,
+        },
       },
-    },
-  ]);
+    ]
+  );
 });
 
 test("PATCH /projects/:id/tickets/:ticketId rejects invalid enum values", async () => {
@@ -662,7 +754,7 @@ test("PATCH /projects/:id/tickets/:ticketId rejects invalid enum values", async 
     assert.deepEqual(body, {
       error: "Invalid request body.",
       fields: {
-        priority: ["priority must be one of: low, medium, high."],
+        priority: ["priority must be one of: low, medium, high, urgent."],
       },
     });
   } finally {
@@ -690,16 +782,19 @@ test("DELETE /projects/:id/tickets/:ticketId deletes a nested ticket", async () 
     tickets.some((ticket) => ticket.id === "ticket-1"),
     false
   );
-  assert.deepEqual(socketServer.events, [
-    {
-      event: "ticket:deleted",
-      room: "project:project-1",
-      payload: {
-        projectId: "project-1",
-        ticketId: "ticket-1",
+  assert.deepEqual(
+    socketServer.events.filter((item) => item.event === "ticket:deleted"),
+    [
+      {
+        event: "ticket:deleted",
+        room: "project:project-1",
+        payload: {
+          projectId: "project-1",
+          ticketId: "ticket-1",
+        },
       },
-    },
-  ]);
+    ]
+  );
 });
 
 test("ticket handlers return 404 for projects outside the current user", async () => {

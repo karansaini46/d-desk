@@ -1,5 +1,10 @@
 import { io, type Socket } from "socket.io-client";
-import type { Ticket } from "@/lib/api";
+import type { Notification, Project, Ticket } from "@/lib/api";
+
+type ProjectSocketPayload = Pick<
+  Project,
+  "id" | "name" | "description" | "updatedAt"
+>;
 
 type SocketConnectionState = {
   authToken: string | null;
@@ -11,6 +16,8 @@ type ServerToClientEvents = {
   "ticket:created": (payload: { projectId: string; ticket: Ticket }) => void;
   "ticket:updated": (payload: { projectId: string; ticket: Ticket }) => void;
   "ticket:deleted": (payload: { projectId: string; ticketId: string }) => void;
+  "project:updated": (payload: { project: ProjectSocketPayload }) => void;
+  "notification:created": (payload: { notification: Notification }) => void;
 };
 
 type ClientToServerEvents = {

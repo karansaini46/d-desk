@@ -5,8 +5,11 @@ import express, {
 } from "express";
 import aiRouter from "./routes/ai.routes.ts";
 import authRouter from "./auth.ts";
+import notificationsRouter from "./notifications.ts";
 import projectsRouter from "./projects.ts";
 import ticketsRouter from "./tickets.ts";
+import usersRouter from "./users.ts";
+import workspaceTicketsRouter from "./workspace-tickets.ts";
 import prisma from "./lib/prisma.ts";
 import type { PrismaClient } from "./generated/prisma/client.ts";
 import { errorHandler, type ApiError } from "./middleware/error-handler.ts";
@@ -67,8 +70,11 @@ export function createApp(prismaClient: PrismaClient = prisma) {
   app.get("/health", getHealth);
   app.use("/ai", aiRouter);
   app.use("/auth", authRouter);
+  app.use("/notifications", notificationsRouter);
   app.use("/projects", projectsRouter);
   app.use("/projects/:id/tickets", ticketsRouter);
+  app.use("/tickets", workspaceTicketsRouter);
+  app.use("/users", usersRouter);
 
   // 404 handler for undefined routes
   app.use((_req: Request, _res: Response, next: NextFunction) => {

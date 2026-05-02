@@ -32,6 +32,14 @@ export type Project = {
   name: string;
   description: string | null;
   ticketCount: number;
+  statusCounts: {
+    todo: number;
+    inProgress: number;
+    done: number;
+    cancelled: number;
+  };
+  progress: number;
+  lastActivityAt: string;
   updatedAt: string;
 };
 
@@ -40,20 +48,45 @@ export type CreateProjectPayload = {
   description?: string;
 };
 
-export type TicketStatus = "todo" | "in-progress" | "done";
+export type UpdateProjectPayload = Partial<{
+  name: string;
+  description: string | null;
+}>;
 
-export type TicketPriority = "low" | "medium" | "high";
+export type DashboardStats = {
+  totalProjects: number;
+  totalTickets: number;
+  completedThisWeek: number;
+  inProgress: number;
+};
+
+export type TicketStatus = "todo" | "in-progress" | "done" | "cancelled";
+
+export type TicketPriority = "low" | "medium" | "high" | "urgent";
+
+export type TicketActivity = {
+  id: string;
+  message: string;
+  createdAt: string;
+};
 
 export type Ticket = {
   id: string;
+  ticketNumber: number;
+  ticketKey: string;
   title: string;
   description: string | null;
   acceptanceCriteria: string[];
+  completedAcceptanceCriteria: string[];
+  labels: string[];
+  dueDate: string | null;
   status: TicketStatus;
   priority: TicketPriority;
   projectId: string;
+  projectName?: string;
   assigneeId: string | null;
   assignee: AuthUser | null;
+  activities: TicketActivity[];
   createdAt: string;
   updatedAt: string;
 };
@@ -62,14 +95,21 @@ export type UpdateTicketPayload = Partial<{
   title: string;
   description: string | null;
   acceptanceCriteria: string[];
+  completedAcceptanceCriteria: string[];
+  labels: string[];
+  dueDate: string | null;
   status: TicketStatus;
   priority: TicketPriority;
+  assigneeId: string | null;
 }>;
 
 export type CreateTicketPayload = {
   title: string;
   description?: string | null;
   acceptanceCriteria?: string[];
+  completedAcceptanceCriteria?: string[];
+  labels?: string[];
+  dueDate?: string | null;
   status?: TicketStatus;
   priority?: TicketPriority;
   assigneeId?: string | null;
@@ -87,6 +127,16 @@ export type CreateTicketsBulkPayload = {
   description: string;
   priority: TicketPriority;
   acceptanceCriteria: string[];
+};
+
+export type Notification = {
+  id: string;
+  action: string;
+  projectName: string;
+  projectId: string | null;
+  ticketId: string | null;
+  readAt: string | null;
+  createdAt: string;
 };
 
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
@@ -242,6 +292,21 @@ export async function listProjectsRequest(): Promise<Project[]> {
   }
 }
 
+export async function getProjectsDashboardRequest(): Promise<{
+  projects: Project[];
+  stats: DashboardStats;
+}> {
+  try {
+    const response = await api.get<{
+      projects: Project[];
+      stats: DashboardStats;
+    }>("/projects/dashboard");
+    return response.data;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to load dashboard."));
+  }
+}
+
 export async function createProjectRequest(
   payload: CreateProjectPayload
 ): Promise<Project> {
@@ -253,11 +318,38 @@ export async function createProjectRequest(
   }
 }
 
+export async function updateProjectRequest({
+  projectId,
+  payload,
+}: {
+  projectId: string;
+  payload: UpdateProjectPayload;
+}): Promise<Project> {
+  try {
+    const response = await api.patch<{ project: Project }>(
+      `/projects/${projectId}`,
+      payload
+    );
+    return response.data.project;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to update project."));
+  }
+}
+
 export async function listTicketsRequest(projectId: string): Promise<Ticket[]> {
   try {
     const response = await api.get<{ tickets: Ticket[] }>(
       `/projects/${projectId}/tickets`
     );
+    return response.data.tickets;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to load tickets."));
+  }
+}
+
+export async function listWorkspaceTicketsRequest(): Promise<Ticket[]> {
+  try {
+    const response = await api.get<{ tickets: Ticket[] }>("/tickets");
     return response.data.tickets;
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to load tickets."));
@@ -305,6 +397,23 @@ export async function createTicketsBulkRequest({
   }
 }
 
+export async function duplicateTicketRequest({
+  projectId,
+  ticketId,
+}: {
+  projectId: string;
+  ticketId: string;
+}): Promise<Ticket> {
+  try {
+    const response = await api.post<{ ticket: Ticket }>(
+      `/projects/${projectId}/tickets/${ticketId}/duplicate`
+    );
+    return response.data.ticket;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to duplicate ticket."));
+  }
+}
+
 export async function updateTicketRequest({
   projectId,
   ticketId,
@@ -336,6 +445,36 @@ export async function deleteTicketRequest({
     await api.delete(`/projects/${projectId}/tickets/${ticketId}`);
   } catch (error) {
     throw new ApiError(getErrorMessage(error, "Unable to delete ticket."));
+  }
+}
+
+export async function listUsersRequest(): Promise<AuthUser[]> {
+  try {
+    const response = await api.get<{ users: AuthUser[] }>("/users");
+    return response.data.users;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to load users."));
+  }
+}
+
+export async function listNotificationsRequest(): Promise<Notification[]> {
+  try {
+    const response = await api.get<{ notifications: Notification[] }>(
+      "/notifications"
+    );
+    return response.data.notifications;
+  } catch (error) {
+    throw new ApiError(getErrorMessage(error, "Unable to load notifications."));
+  }
+}
+
+export async function markNotificationsReadRequest(): Promise<void> {
+  try {
+    await api.patch("/notifications/read-all");
+  } catch (error) {
+    throw new ApiError(
+      getErrorMessage(error, "Unable to update notifications.")
+    );
   }
 }
 

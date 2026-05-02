@@ -21,11 +21,15 @@ export interface TestProject {
 
 export interface TestTicket {
   id: string;
+  ticketNumber: number;
   title: string;
   description?: string;
   acceptanceCriteria?: string[];
-  status: "todo" | "in-progress" | "done";
-  priority: "low" | "medium" | "high";
+  completedAcceptanceCriteria?: string[];
+  labels?: string[];
+  dueDate?: Date | null;
+  status: "todo" | "in-progress" | "done" | "cancelled";
+  priority: "low" | "medium" | "high" | "urgent";
   projectId: string;
   assigneeId?: string;
 }
@@ -97,29 +101,48 @@ export async function createTestTicket(
     title: "Test Ticket",
     description: "A test ticket",
     acceptanceCriteria: [],
+    completedAcceptanceCriteria: [],
+    labels: [],
+    dueDate: null,
     status: "todo" as const,
     priority: "medium" as const,
   };
 
   const ticketToCreate = { ...defaultTicket, ...ticketData };
+  const nextTicketNumber =
+    ticketToCreate.ticketNumber ??
+    ((
+      await testPrisma.ticket.aggregate({
+        where: { projectId },
+        _max: { ticketNumber: true },
+      })
+    )._max.ticketNumber ?? 0) + 1;
 
   const ticket = await testPrisma.ticket.create({
     data: {
       title: ticketToCreate.title,
+      ticketNumber: nextTicketNumber,
       description: ticketToCreate.description,
       acceptanceCriteria: ticketToCreate.acceptanceCriteria,
+      completedAcceptanceCriteria: ticketToCreate.completedAcceptanceCriteria,
+      labels: ticketToCreate.labels,
+      dueDate: ticketToCreate.dueDate,
       status:
         ticketToCreate.status === "todo"
           ? "TODO"
           : ticketToCreate.status === "in-progress"
             ? "IN_PROGRESS"
-            : "DONE",
+            : ticketToCreate.status === "done"
+              ? "DONE"
+              : "CANCELLED",
       priority:
         ticketToCreate.priority === "low"
           ? "LOW"
           : ticketToCreate.priority === "medium"
             ? "MEDIUM"
-            : "HIGH",
+            : ticketToCreate.priority === "high"
+              ? "HIGH"
+              : "URGENT",
       projectId,
       assigneeId: ticketToCreate.assigneeId || null,
     },
@@ -127,21 +150,29 @@ export async function createTestTicket(
 
   return {
     id: ticket.id,
+    ticketNumber: ticket.ticketNumber,
     title: ticket.title,
     description: ticket.description || undefined,
     acceptanceCriteria: ticket.acceptanceCriteria,
+    completedAcceptanceCriteria: ticket.completedAcceptanceCriteria,
+    labels: ticket.labels,
+    dueDate: ticket.dueDate,
     status:
       ticket.status === "TODO"
         ? "todo"
         : ticket.status === "IN_PROGRESS"
           ? "in-progress"
-          : "done",
+          : ticket.status === "DONE"
+            ? "done"
+            : "cancelled",
     priority:
       ticket.priority === "LOW"
         ? "low"
         : ticket.priority === "MEDIUM"
           ? "medium"
-          : "high",
+          : ticket.priority === "HIGH"
+            ? "high"
+            : "urgent",
     projectId: ticket.projectId,
     assigneeId: ticket.assigneeId || undefined,
   };

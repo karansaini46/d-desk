@@ -1,23 +1,33 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useDroppable } from "@dnd-kit/core";
-import { BoardColumnView } from "@/pages/BoardPage";
+import { BoardColumnView } from "@/components/BoardColumnView";
+import type { Ticket } from "@/lib/api";
 
-describe("KanbanColumn", () => {
+describe("BoardColumnView", () => {
   const mockedUseDroppable = vi.mocked(useDroppable);
+  const mockOnCancelAdd = vi.fn();
+  const mockOnCreateTicket = vi.fn();
+  const mockOnMenuAction = vi.fn();
   const mockOnOpenTicket = vi.fn();
+  const mockOnStartAdd = vi.fn();
   const baseColumn = {
     status: "todo" as const,
     title: "Todo",
   };
-
-  const baseTicket = {
+  const baseTicket: Ticket = {
     id: "ticket-1",
+    ticketNumber: 1,
+    ticketKey: "DD-01",
     title: "Test Ticket",
     description: "Test description",
     acceptanceCriteria: ["Criterion one"],
-    status: "todo" as const,
-    priority: "medium" as const,
+    completedAcceptanceCriteria: [],
+    labels: [],
+    dueDate: null,
+    status: "todo",
+    priority: "medium",
     projectId: "project-1",
     assigneeId: "user-1",
     assignee: {
@@ -25,8 +35,9 @@ describe("KanbanColumn", () => {
       name: "John Doe",
       email: "john@example.com",
     },
-    createdAt: new Date(),
-    updatedAt: new Date(),
+    activities: [],
+    createdAt: "2026-05-01T10:00:00.000Z",
+    updatedAt: "2026-05-01T10:00:00.000Z",
   };
 
   beforeEach(() => {
@@ -37,273 +48,79 @@ describe("KanbanColumn", () => {
     } as ReturnType<typeof useDroppable>);
   });
 
-  it("renders column title", () => {
-    render(
+  function renderColumn(
+    options: Partial<Parameters<typeof BoardColumnView>[0]> = {}
+  ) {
+    return render(
       <BoardColumnView
         activeTicketId={null}
+        addingStatus={null}
         column={baseColumn}
+        isCreating={false}
+        onCancelAdd={mockOnCancelAdd}
+        onCreateTicket={mockOnCreateTicket}
+        onMenuAction={mockOnMenuAction}
         onOpenTicket={mockOnOpenTicket}
+        onStartAdd={mockOnStartAdd}
         tickets={[]}
+        {...options}
       />
     );
+  }
+
+  it("renders the column title and count", () => {
+    renderColumn({ tickets: [baseTicket] });
 
     expect(screen.getByText("Todo")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
   });
 
-  it("renders ticket count badge", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[baseTicket]}
-      />
-    );
+  it("shows an intentional empty state that starts inline creation", async () => {
+    const user = userEvent.setup();
 
-    const countBadge = screen.getByText("1");
-    expect(countBadge).toBeInTheDocument();
-    expect(countBadge).toHaveClass(
-      "rounded-full",
-      "bg-slate-800",
-      "px-2.5",
-      "py-1",
-      "text-sm",
-      "font-semibold",
-      "text-slate-200"
-    );
+    renderColumn();
+
+    await user.click(screen.getByRole("button", { name: /no tickets/i }));
+
+    expect(mockOnStartAdd).toHaveBeenCalledWith("todo");
   });
 
-  it("shows zero when no tickets", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[]}
-      />
-    );
+  it("renders inline add input at the top of the column", async () => {
+    const user = userEvent.setup();
 
-    expect(screen.getByText("0")).toBeInTheDocument();
+    renderColumn({ addingStatus: "todo" });
+
+    const input = screen.getByPlaceholderText("Ticket title...");
+    await user.type(input, "New work{Enter}");
+
+    expect(mockOnCreateTicket).toHaveBeenCalledWith("todo", "New work");
   });
 
-  it("shows correct count for multiple tickets", () => {
-    const multipleTickets = [
-      baseTicket,
-      { ...baseTicket, id: "ticket-2", title: "Ticket 2" },
-      { ...baseTicket, id: "ticket-3", title: "Ticket 3" },
-    ];
+  it("cancels inline add with Escape", async () => {
+    const user = userEvent.setup();
 
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={multipleTickets}
-      />
-    );
+    renderColumn({ addingStatus: "todo" });
 
-    expect(screen.getByText("3")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    expect(mockOnCancelAdd).toHaveBeenCalled();
   });
 
-  it("renders tickets when present", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[baseTicket]}
-      />
-    );
+  it("renders ticket cards", () => {
+    renderColumn({ tickets: [baseTicket] });
 
     expect(screen.getByText("Test Ticket")).toBeInTheDocument();
+    expect(screen.getByText("DD-01")).toBeInTheDocument();
   });
 
-  it("renders empty state when no tickets", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[]}
-      />
-    );
-
-    // Should not render any ticket content
-    expect(screen.queryByText("Test Ticket")).not.toBeInTheDocument();
-  });
-
-  it("handles different column statuses", () => {
-    const columns = [
-      { status: "todo" as const, title: "Todo" },
-      { status: "in-progress" as const, title: "In Progress" },
-      { status: "done" as const, title: "Done" },
-    ];
-
-    columns.forEach((column) => {
-      const { unmount } = render(
-        <BoardColumnView
-          activeTicketId={null}
-          column={column}
-          onOpenTicket={mockOnOpenTicket}
-          tickets={[{ ...baseTicket, status: column.status }]}
-        />
-      );
-
-      expect(
-        screen.getByRole("heading", { name: column.title })
-      ).toBeInTheDocument();
-      expect(screen.getByText("1")).toBeInTheDocument();
-      unmount();
-    });
-  });
-
-  it("applies hover border when isOver is true", () => {
+  it("applies the active droppable state", () => {
     mockedUseDroppable.mockReturnValue({
       isOver: true,
       setNodeRef: vi.fn(),
     } as ReturnType<typeof useDroppable>);
 
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[]}
-      />
-    );
+    renderColumn();
 
-    const column =
-      screen.getByRole("region") || screen.getByText("Todo").closest("section");
-    expect(column).toHaveClass("border-teal-300");
-  });
-
-  it("applies default border when isOver is false", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[]}
-      />
-    );
-
-    const column =
-      screen.getByRole("region") || screen.getByText("Todo").closest("section");
-    expect(column).toHaveClass("border-slate-800");
-  });
-
-  it("has correct styling classes", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[]}
-      />
-    );
-
-    const column =
-      screen.getByRole("region") || screen.getByText("Todo").closest("section");
-    expect(column).toHaveClass(
-      "flex",
-      "min-h-[32rem]",
-      "w-[18rem]",
-      "shrink-0",
-      "flex-col",
-      "rounded-lg",
-      "border",
-      "bg-slate-900/70",
-      "sm:w-[20rem]",
-      "lg:w-auto",
-      "lg:min-w-0"
-    );
-  });
-
-  it("renders header with correct structure", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[]}
-      />
-    );
-
-    const header = screen.getByText("Todo").closest("header");
-    expect(header).toBeInTheDocument();
-    expect(header).toHaveClass(
-      "flex",
-      "items-center",
-      "justify-between",
-      "border-b",
-      "border-slate-800",
-      "px-4",
-      "py-3"
-    );
-  });
-
-  it("renders ticket container with correct structure", () => {
-    render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[baseTicket]}
-      />
-    );
-
-    const ticketContainer = screen
-      .getByText("Test Ticket")
-      .closest("article")?.parentElement;
-    expect(ticketContainer).toBeInTheDocument();
-    expect(ticketContainer).toHaveClass(
-      "flex",
-      "flex-1",
-      "flex-col",
-      "gap-3",
-      "p-3"
-    );
-  });
-
-  it("updates count when tickets change", () => {
-    const { rerender } = render(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[baseTicket]}
-      />
-    );
-
-    expect(screen.getByText("1")).toBeInTheDocument();
-
-    // Rerender with more tickets
-    rerender(
-      <BoardColumnView
-        activeTicketId={null}
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={[baseTicket, { ...baseTicket, id: "ticket-2" }]}
-      />
-    );
-
-    expect(screen.getByText("2")).toBeInTheDocument();
-  });
-
-  it("passes correct props to TicketCard components", () => {
-    const tickets = [baseTicket, { ...baseTicket, id: "ticket-2" }];
-
-    render(
-      <BoardColumnView
-        activeTicketId="ticket-1"
-        column={baseColumn}
-        onOpenTicket={mockOnOpenTicket}
-        tickets={tickets}
-      />
-    );
-
-    // Should render both tickets
-    expect(screen.getAllByText("Test Ticket")).toHaveLength(2);
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getByRole("region")).toHaveClass("border-accent");
   });
 });

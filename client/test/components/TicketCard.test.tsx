@@ -1,17 +1,24 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { TicketCard } from "@/pages/BoardPage";
+import { TicketCard } from "@/components/TicketCard";
+import type { Ticket } from "@/lib/api";
 
 describe("TicketCard", () => {
   const mockOnOpen = vi.fn();
-  const baseTicket = {
+  const mockOnMenuAction = vi.fn();
+  const baseTicket: Ticket = {
     id: "ticket-1",
+    ticketNumber: 1,
+    ticketKey: "DD-01",
     title: "Test Ticket Title",
     description: "Test ticket description",
     acceptanceCriteria: ["Criterion one"],
-    status: "todo" as const,
-    priority: "medium" as const,
+    completedAcceptanceCriteria: [],
+    labels: ["frontend", "release"],
+    dueDate: "2026-05-12T00:00:00.000Z",
+    status: "todo",
+    priority: "medium",
     projectId: "project-1",
     assigneeId: "user-1",
     assignee: {
@@ -19,230 +26,98 @@ describe("TicketCard", () => {
       name: "John Doe",
       email: "john@example.com",
     },
-    createdAt: new Date(),
-    updatedAt: new Date(),
+    activities: [],
+    createdAt: "2026-05-01T10:00:00.000Z",
+    updatedAt: "2026-05-01T10:00:00.000Z",
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("renders ticket title", () => {
+  it("renders the upgraded card metadata", () => {
     render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
+      <TicketCard
+        isDragging={false}
+        onMenuAction={mockOnMenuAction}
+        onOpen={mockOnOpen}
+        ticket={baseTicket}
+      />
     );
 
     expect(screen.getByText("Test Ticket Title")).toBeInTheDocument();
+    expect(screen.getByText("Medium")).toBeInTheDocument();
+    expect(screen.getByText("DD-01")).toBeInTheDocument();
+    expect(screen.getByText("JD")).toBeInTheDocument();
+    expect(screen.getByTitle("frontend")).toBeInTheDocument();
   });
 
-  it("renders priority badge", () => {
+  it("uses fallback initials when unassigned", () => {
     render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
+      <TicketCard
+        isDragging={false}
+        onMenuAction={mockOnMenuAction}
+        onOpen={mockOnOpen}
+        ticket={{ ...baseTicket, assignee: null, assigneeId: null }}
+      />
     );
 
-    const priorityBadge = screen.getByText("medium");
-    expect(priorityBadge).toBeInTheDocument();
-    expect(priorityBadge).toHaveClass(
-      "rounded-full",
-      "border",
-      "border-slate-700",
-      "px-2",
-      "py-1",
-      "text-xs",
-      "font-semibold",
-      "uppercase",
-      "text-slate-300"
-    );
+    expect(screen.getByText("UN")).toBeInTheDocument();
   });
 
-  it("renders different priority levels", () => {
-    const priorities = ["low", "medium", "high"] as const;
+  it("opens the ticket from click and keyboard", async () => {
+    const user = userEvent.setup();
 
-    priorities.forEach((priority) => {
-      const { unmount } = render(
-        <TicketCard
-          isDragging={false}
-          onOpen={mockOnOpen}
-          ticket={{ ...baseTicket, priority }}
-        />
-      );
+    render(
+      <TicketCard
+        isDragging={false}
+        onMenuAction={mockOnMenuAction}
+        onOpen={mockOnOpen}
+        ticket={baseTicket}
+      />
+    );
 
-      expect(screen.getByText(priority)).toBeInTheDocument();
-      unmount();
+    const ticketCard = screen.getByRole("button", {
+      name: /test ticket title/i,
     });
-  });
 
-  it("renders ticket description when provided", () => {
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    expect(screen.getByText("Test ticket description")).toBeInTheDocument();
-  });
-
-  it("does not render description when not provided", () => {
-    const ticketWithoutDescription = { ...baseTicket, description: null };
-
-    render(
-      <TicketCard
-        isDragging={false}
-        onOpen={mockOnOpen}
-        ticket={ticketWithoutDescription}
-      />
-    );
-
-    expect(
-      screen.queryByText("Test ticket description")
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders assignee name when assigned", () => {
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    expect(screen.getByText("John Doe")).toBeInTheDocument();
-  });
-
-  it('renders "Unassigned" when no assignee', () => {
-    const ticketWithoutAssignee = { ...baseTicket, assignee: null };
-
-    render(
-      <TicketCard
-        isDragging={false}
-        onOpen={mockOnOpen}
-        ticket={ticketWithoutAssignee}
-      />
-    );
-
-    expect(screen.getByText("Unassigned")).toBeInTheDocument();
-  });
-
-  it("renders status title", () => {
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    expect(screen.getByText("Todo")).toBeInTheDocument();
-  });
-
-  it("calls onOpen when clicked", async () => {
-    const user = userEvent.setup();
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    const ticketCard = screen.getByRole("button");
     await user.click(ticketCard);
-
-    expect(mockOnOpen).toHaveBeenCalledWith("ticket-1");
-  });
-
-  it("calls onOpen when Enter key is pressed", async () => {
-    const user = userEvent.setup();
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    const ticketCard = screen.getByRole("button");
     ticketCard.focus();
     await user.keyboard("{Enter}");
 
     expect(mockOnOpen).toHaveBeenCalledWith("ticket-1");
+    expect(mockOnOpen).toHaveBeenCalledTimes(2);
   });
 
-  it("calls onOpen when Space key is pressed", async () => {
+  it("routes hover menu actions", async () => {
     const user = userEvent.setup();
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    const ticketCard = screen.getByRole("button");
-    ticketCard.focus();
-    await user.keyboard("{ }");
-
-    expect(mockOnOpen).toHaveBeenCalledWith("ticket-1");
-  });
-
-  it("applies dragging styles when isDragging is true", () => {
-    render(
-      <TicketCard isDragging={true} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    const ticketCard = screen.getByRole("button");
-    expect(ticketCard).toHaveClass(
-      "z-10",
-      "opacity-80",
-      "ring-2",
-      "ring-teal-300"
-    );
-  });
-
-  it("does not apply dragging styles when isDragging is false", () => {
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    const ticketCard = screen.getByRole("button");
-    expect(ticketCard).not.toHaveClass(
-      "z-10",
-      "opacity-80",
-      "ring-2",
-      "ring-teal-300"
-    );
-  });
-
-  it("has correct accessibility attributes", () => {
-    render(
-      <TicketCard isDragging={false} onOpen={mockOnOpen} ticket={baseTicket} />
-    );
-
-    const ticketCard = screen.getByRole("button");
-    expect(ticketCard).toHaveAttribute("tabIndex", "0");
-  });
-
-  it("truncates long titles appropriately", () => {
-    const longTitleTicket = {
-      ...baseTicket,
-      title:
-        "This is a very long ticket title that should be truncated with proper styling",
-    };
 
     render(
       <TicketCard
         isDragging={false}
+        onMenuAction={mockOnMenuAction}
         onOpen={mockOnOpen}
-        ticket={longTitleTicket}
+        ticket={baseTicket}
       />
     );
 
-    const titleElement = screen.getByText(longTitleTicket.title);
-    expect(titleElement).toHaveClass(
-      "text-base",
-      "font-semibold",
-      "leading-snug",
-      "text-white"
-    );
+    await user.click(screen.getByRole("button", { name: "duplicate" }));
+
+    expect(mockOnMenuAction).toHaveBeenCalledWith(baseTicket, "duplicate");
   });
 
-  it("handles different status titles", () => {
-    const statuses = [
-      { status: "todo" as const, expectedTitle: "Todo" },
-      { status: "in-progress" as const, expectedTitle: "In Progress" },
-      { status: "done" as const, expectedTitle: "Done" },
-    ];
+  it("applies dragging styles when active", () => {
+    render(
+      <TicketCard
+        isDragging
+        onMenuAction={mockOnMenuAction}
+        onOpen={mockOnOpen}
+        ticket={baseTicket}
+      />
+    );
 
-    statuses.forEach(({ status, expectedTitle }) => {
-      const { unmount } = render(
-        <TicketCard
-          isDragging={false}
-          onOpen={mockOnOpen}
-          ticket={{ ...baseTicket, status }}
-        />
-      );
-
-      expect(screen.getByText(expectedTitle)).toBeInTheDocument();
-      unmount();
-    });
+    expect(
+      screen.getByRole("button", { name: /test ticket title/i })
+    ).toHaveClass("drag-ghost", "z-10");
   });
 });
