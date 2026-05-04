@@ -19,7 +19,7 @@ vi.mock("react-router-dom", () => ({
 vi.mock("@/auth/useAuth", () => ({
   useAuth: () => ({
     login: vi.fn(),
-    register: vi.fn(),
+    registerUser: vi.fn(),
     logout: vi.fn(),
     user: null,
     isLoading: false,

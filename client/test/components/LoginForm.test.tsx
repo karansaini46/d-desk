@@ -6,10 +6,11 @@ import { ApiError } from "@/lib/api";
 
 // Mock the auth hook
 const mockLogin = vi.fn();
+const mockRegisterUser = vi.fn();
 vi.mock("@/auth/useAuth", () => ({
   useAuth: () => ({
     login: mockLogin,
-    register: vi.fn(),
+    registerUser: mockRegisterUser,
     logout: vi.fn(),
     user: null,
     isLoading: false,
@@ -31,7 +32,26 @@ describe("LoginForm", () => {
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /log in/i })).toBeInTheDocument();
     expect(screen.getByText("Need an account?")).toBeInTheDocument();
-    expect(screen.getByText("Register")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /register/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /register/i })).toBeInTheDocument();
+  });
+
+  it("switches to registration from the login page", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage />);
+
+    await user.click(screen.getByRole("button", { name: /register/i }));
+
+    expect(
+      screen.getByRole("heading", { name: /register/i })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/name/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /create account/i })
+    ).toBeInTheDocument();
+    expect(screen.getByText("Already registered?")).toBeInTheDocument();
   });
 
   it("shows validation errors for empty fields", async () => {
@@ -254,6 +274,41 @@ describe("LoginForm", () => {
         email: "test@example.com", // Should be trimmed
         password: "password123",
       });
+    });
+  });
+
+  it("submits registration with valid account details", async () => {
+    const user = userEvent.setup();
+    mockRegisterUser.mockResolvedValue(undefined);
+
+    render(<LoginPage />);
+
+    await user.click(screen.getByRole("button", { name: /register/i }));
+    await user.type(screen.getByLabelText(/name/i), "  Casey Example  ");
+    await user.type(screen.getByLabelText(/email/i), "  casey@example.com  ");
+    await user.type(screen.getByLabelText(/password/i), "password123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    await waitFor(() => {
+      expect(mockRegisterUser).toHaveBeenCalledWith({
+        name: "Casey Example",
+        email: "casey@example.com",
+        password: "password123",
+      });
+    });
+    expect(mockLogin).not.toHaveBeenCalled();
+  });
+
+  it("validates required registration fields", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage defaultMode="register" />);
+
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Name is required.")).toBeInTheDocument();
+      expect(screen.getByText("Email is required.")).toBeInTheDocument();
+      expect(screen.getByText("Password is required.")).toBeInTheDocument();
     });
   });
 });
