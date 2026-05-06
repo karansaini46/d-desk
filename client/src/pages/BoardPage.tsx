@@ -660,7 +660,23 @@ export function BoardPage() {
               >
                 New Ticket <span className="ml-2 text-white/60">N</span>
               </button>
-              <AIBreakdownModal disabled={!projectId} projectId={projectId} />
+              <AIBreakdownModal
+                disabled={!projectId}
+                onTicketsCreated={(createdTickets) => {
+                  queryClient.setQueryData<Ticket[]>(queryKey, (current = []) =>
+                    createdTickets.reduce(
+                      (accumulator, nextTicket) =>
+                        upsertTicket(accumulator, nextTicket),
+                      current
+                    )
+                  );
+                  void queryClient.invalidateQueries({ queryKey });
+                  void queryClient.invalidateQueries({
+                    queryKey: projectsQueryKey,
+                  });
+                }}
+                projectId={projectId}
+              />
               <Link className="btn-ghost" to="/dashboard">
                 Dashboard
               </Link>
