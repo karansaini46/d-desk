@@ -68,6 +68,11 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
     setServerErrorCode(null);
   }
 
+  const serverErrorHint =
+    serverErrorCode === "P2021"
+      ? "The database schema is not ready yet. Run the Prisma migrations for this database."
+      : null;
+
   const onSubmit = handleSubmit(async (values) => {
     setServerError(null);
     setServerErrorFields(null);
@@ -261,6 +266,11 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
                   {serverErrorCode ? (
                     <div className="mt-1 text-label text-red-200/80">
                       {serverErrorCode}
+                    </div>
+                  ) : null}
+                  {serverErrorHint ? (
+                    <div className="mt-2 text-body text-red-100">
+                      {serverErrorHint}
                     </div>
                   ) : null}
                   {serverErrorFields && isRegisterMode ? (

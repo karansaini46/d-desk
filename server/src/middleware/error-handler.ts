@@ -42,7 +42,8 @@ export function errorHandler(
         break;
       case "P2021":
         statusCode = 500;
-        message = "Table does not exist";
+        message =
+          "Database table does not exist. Run Prisma migrations against this database.";
         code = err.code;
         break;
       case "P2022":

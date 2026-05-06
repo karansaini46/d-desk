@@ -316,7 +316,10 @@ describe("LoginForm", () => {
     const user = userEvent.setup();
     mockRegisterUser.mockRejectedValue(
       new ApiError(
-        "JWT_REFRESH_SECRET must be set before using auth endpoints."
+        "Database table does not exist. Run Prisma migrations against this database.",
+        {
+          details: { errorCode: "P2021" },
+        }
       )
     );
 
@@ -330,9 +333,15 @@ describe("LoginForm", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          "JWT_REFRESH_SECRET must be set before using auth endpoints."
+          "Database table does not exist. Run Prisma migrations against this database."
         )
       ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "The database schema is not ready yet. Run the Prisma migrations for this database."
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByText("P2021")).toBeInTheDocument();
     });
   });
 
