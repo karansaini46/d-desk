@@ -24,6 +24,11 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
   const navigate = useNavigate();
   const [mode, setMode] = useState<AuthMode>(defaultMode);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [serverErrorFields, setServerErrorFields] = useState<Record<
+    string,
+    string[]
+  > | null>(null);
+  const [serverErrorCode, setServerErrorCode] = useState<string | null>(null);
   const isRegisterMode = mode === "register";
   const from =
     (location.state as { from?: { pathname?: string } } | null)?.from
@@ -45,11 +50,28 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
   function selectMode(nextMode: AuthMode) {
     setMode(nextMode);
     setServerError(null);
+    setServerErrorFields(null);
+    setServerErrorCode(null);
     clearErrors();
+  }
+
+  function setFailureState(error: unknown, fallback: string) {
+    if (error instanceof ApiError) {
+      setServerError(error.message);
+      setServerErrorFields(error.fields ?? null);
+      setServerErrorCode(error.details?.errorCode ?? null);
+      return;
+    }
+
+    setServerError(fallback);
+    setServerErrorFields(null);
+    setServerErrorCode(null);
   }
 
   const onSubmit = handleSubmit(async (values) => {
     setServerError(null);
+    setServerErrorFields(null);
+    setServerErrorCode(null);
 
     try {
       if (isRegisterMode) {
@@ -67,12 +89,9 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
 
       navigate(from, { replace: true });
     } catch (error) {
-      setServerError(
-        error instanceof ApiError
-          ? error.message
-          : isRegisterMode
-            ? "Unable to register."
-            : "Unable to log in."
+      setFailureState(
+        error,
+        isRegisterMode ? "Unable to register." : "Unable to log in."
       );
     }
   });
@@ -238,7 +257,24 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
 
               {serverError ? (
                 <div className="border border-red-500/40 bg-red-500/10 rounded-button px-3 py-2 text-body text-red-100">
-                  {serverError}
+                  <div>{serverError}</div>
+                  {serverErrorCode ? (
+                    <div className="mt-1 text-label text-red-200/80">
+                      {serverErrorCode}
+                    </div>
+                  ) : null}
+                  {serverErrorFields && isRegisterMode ? (
+                    <ul className="mt-2 space-y-1 text-body text-red-100">
+                      {Object.entries(serverErrorFields).map(
+                        ([fieldName, messages]) =>
+                          messages.map((message) => (
+                            <li key={`${fieldName}-${message}`}>
+                              {fieldName}: {message}
+                            </li>
+                          ))
+                      )}
+                    </ul>
+                  ) : null}
                 </div>
               ) : null}
 

@@ -45,6 +45,32 @@ describe("Auth Integration Tests", () => {
       expect(refreshCookie).toContain("Path=/auth");
     });
 
+    it("should surface the real server error when token creation fails", async () => {
+      const previousRefreshSecret = process.env.JWT_REFRESH_SECRET;
+      delete process.env.JWT_REFRESH_SECRET;
+
+      try {
+        const response = await request(app)
+          .post("/auth/register")
+          .send({
+            name: "Broken Secret",
+            email: "broken-secret@example.com",
+            password: "SecurePassword123!",
+          })
+          .expect(500);
+
+        expect(response.body.error).toBe(
+          "JWT_REFRESH_SECRET must be set before using auth endpoints."
+        );
+      } finally {
+        if (previousRefreshSecret === undefined) {
+          delete process.env.JWT_REFRESH_SECRET;
+        } else {
+          process.env.JWT_REFRESH_SECRET = previousRefreshSecret;
+        }
+      }
+    });
+
     it("should return 409 for duplicate email", async () => {
       const userData = {
         name: "Jane Doe",

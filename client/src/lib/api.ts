@@ -18,6 +18,17 @@ export type AuthResponse = {
   };
 };
 
+export type ApiErrorDetails = {
+  errorCode?: string;
+};
+
+export type ApiErrorResponse = {
+  error?: unknown;
+  fields?: Record<string, string[]>;
+  details?: ApiErrorDetails;
+  code?: number;
+};
+
 type LoginPayload = {
   email: string;
   password: string;
@@ -144,9 +155,23 @@ type RetryableRequestConfig = InternalAxiosRequestConfig & {
 };
 
 export class ApiError extends Error {
-  constructor(message: string) {
+  fields?: Record<string, string[]>;
+  details?: ApiErrorDetails;
+  statusCode?: number;
+
+  constructor(
+    message: string,
+    options?: {
+      fields?: Record<string, string[]>;
+      details?: ApiErrorDetails;
+      statusCode?: number;
+    }
+  ) {
     super(message);
     this.name = "ApiError";
+    this.fields = options?.fields;
+    this.details = options?.details;
+    this.statusCode = options?.statusCode;
   }
 }
 
@@ -177,16 +202,20 @@ function shouldSkipAuthRefresh(url: string | undefined): boolean {
   );
 }
 
-function getErrorMessage(error: unknown, fallback: string): string {
-  if (axios.isAxiosError<{ error?: unknown }>(error)) {
-    const message = error.response?.data?.error;
+function getApiError(error: unknown, fallback: string): ApiError {
+  if (axios.isAxiosError<ApiErrorResponse>(error)) {
+    const response = error.response?.data;
+    const message =
+      typeof response?.error === "string" ? response.error : fallback;
 
-    if (typeof message === "string") {
-      return message;
-    }
+    return new ApiError(message, {
+      fields: response?.fields,
+      details: response?.details,
+      statusCode: response?.code,
+    });
   }
 
-  return fallback;
+  return new ApiError(fallback);
 }
 
 async function refreshAccessToken(): Promise<AuthResponse> {
@@ -218,7 +247,7 @@ async function requestAuthResponse<TPayload>(
     const response = await api.post<AuthResponse>(path, payload);
     return response.data;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, fallbackError));
+    throw getApiError(error, fallbackError);
   }
 }
 
@@ -271,7 +300,7 @@ export async function refreshRequest(): Promise<AuthResponse> {
   try {
     return await refreshAccessToken();
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to refresh session."));
+    throw getApiError(error, "Unable to refresh session.");
   }
 }
 
@@ -279,7 +308,7 @@ export async function logoutRequest(): Promise<void> {
   try {
     await api.post("/auth/logout");
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to log out."));
+    throw getApiError(error, "Unable to log out.");
   }
 }
 
@@ -288,7 +317,7 @@ export async function listProjectsRequest(): Promise<Project[]> {
     const response = await api.get<{ projects: Project[] }>("/projects");
     return response.data.projects;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to load projects."));
+    throw getApiError(error, "Unable to load projects.");
   }
 }
 
@@ -303,7 +332,7 @@ export async function getProjectsDashboardRequest(): Promise<{
     }>("/projects/dashboard");
     return response.data;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to load dashboard."));
+    throw getApiError(error, "Unable to load dashboard.");
   }
 }
 
@@ -314,7 +343,7 @@ export async function createProjectRequest(
     const response = await api.post<{ project: Project }>("/projects", payload);
     return response.data.project;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to create project."));
+    throw getApiError(error, "Unable to create project.");
   }
 }
 
@@ -332,7 +361,7 @@ export async function updateProjectRequest({
     );
     return response.data.project;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to update project."));
+    throw getApiError(error, "Unable to update project.");
   }
 }
 
@@ -343,7 +372,7 @@ export async function listTicketsRequest(projectId: string): Promise<Ticket[]> {
     );
     return response.data.tickets;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to load tickets."));
+    throw getApiError(error, "Unable to load tickets.");
   }
 }
 
@@ -352,7 +381,7 @@ export async function listWorkspaceTicketsRequest(): Promise<Ticket[]> {
     const response = await api.get<{ tickets: Ticket[] }>("/tickets");
     return response.data.tickets;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to load tickets."));
+    throw getApiError(error, "Unable to load tickets.");
   }
 }
 
@@ -370,7 +399,7 @@ export async function createTicketRequest({
     );
     return response.data.ticket;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to create ticket."));
+    throw getApiError(error, "Unable to create ticket.");
   }
 }
 
@@ -388,11 +417,9 @@ export async function createTicketsBulkRequest({
     );
     return response.data.tickets;
   } catch (error) {
-    throw new ApiError(
-      getErrorMessage(
-        error,
-        "Some tickets could not be created — please try again."
-      )
+    throw getApiError(
+      error,
+      "Some tickets could not be created — please try again."
     );
   }
 }
@@ -410,7 +437,7 @@ export async function duplicateTicketRequest({
     );
     return response.data.ticket;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to duplicate ticket."));
+    throw getApiError(error, "Unable to duplicate ticket.");
   }
 }
 
@@ -430,7 +457,7 @@ export async function updateTicketRequest({
     );
     return response.data.ticket;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to update ticket."));
+    throw getApiError(error, "Unable to update ticket.");
   }
 }
 
@@ -444,7 +471,7 @@ export async function deleteTicketRequest({
   try {
     await api.delete(`/projects/${projectId}/tickets/${ticketId}`);
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to delete ticket."));
+    throw getApiError(error, "Unable to delete ticket.");
   }
 }
 
@@ -453,7 +480,7 @@ export async function listUsersRequest(): Promise<AuthUser[]> {
     const response = await api.get<{ users: AuthUser[] }>("/users");
     return response.data.users;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to load users."));
+    throw getApiError(error, "Unable to load users.");
   }
 }
 
@@ -464,7 +491,7 @@ export async function listNotificationsRequest(): Promise<Notification[]> {
     );
     return response.data.notifications;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to load notifications."));
+    throw getApiError(error, "Unable to load notifications.");
   }
 }
 
@@ -472,9 +499,7 @@ export async function markNotificationsReadRequest(): Promise<void> {
   try {
     await api.patch("/notifications/read-all");
   } catch (error) {
-    throw new ApiError(
-      getErrorMessage(error, "Unable to update notifications.")
-    );
+    throw getApiError(error, "Unable to update notifications.");
   }
 }
 
@@ -492,6 +517,6 @@ export async function breakdownTaskRequest(
     );
     return response.data;
   } catch (error) {
-    throw new ApiError(getErrorMessage(error, "Unable to break down task."));
+    throw getApiError(error, "Unable to break down task.");
   }
 }

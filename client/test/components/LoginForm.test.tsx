@@ -311,4 +311,56 @@ describe("LoginForm", () => {
       expect(screen.getByText("Password is required.")).toBeInTheDocument();
     });
   });
+
+  it("shows the actual server error when registration fails", async () => {
+    const user = userEvent.setup();
+    mockRegisterUser.mockRejectedValue(
+      new ApiError(
+        "JWT_REFRESH_SECRET must be set before using auth endpoints."
+      )
+    );
+
+    render(<LoginPage defaultMode="register" />);
+
+    await user.type(screen.getByLabelText(/name/i), "Casey Example");
+    await user.type(screen.getByLabelText(/email/i), "casey@example.com");
+    await user.type(screen.getByLabelText(/password/i), "password123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "JWT_REFRESH_SECRET must be set before using auth endpoints."
+        )
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("shows registration field errors returned by the server", async () => {
+    const user = userEvent.setup();
+    mockRegisterUser.mockRejectedValue(
+      new ApiError("Invalid request body.", {
+        details: { errorCode: "VALIDATION_ERROR" },
+        fields: {
+          email: ["email is required."],
+          password: ["password is required."],
+        },
+      })
+    );
+
+    render(<LoginPage defaultMode="register" />);
+
+    await user.type(screen.getByLabelText(/name/i), "Casey Example");
+    await user.type(screen.getByLabelText(/email/i), "casey@example.com");
+    await user.type(screen.getByLabelText(/password/i), "password123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("VALIDATION_ERROR")).toBeInTheDocument();
+      expect(screen.getByText("email: email is required.")).toBeInTheDocument();
+      expect(
+        screen.getByText("password: password is required.")
+      ).toBeInTheDocument();
+    });
+  });
 });

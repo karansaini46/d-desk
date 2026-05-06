@@ -29,9 +29,23 @@ vi.mock("@/auth/useAuth", () => ({
 // Mock API
 vi.mock("@/lib/api", () => ({
   ApiError: class extends Error {
-    constructor(message: string) {
+    fields?: Record<string, string[]>;
+    details?: { errorCode?: string };
+    statusCode?: number;
+
+    constructor(
+      message: string,
+      options?: {
+        fields?: Record<string, string[]>;
+        details?: { errorCode?: string };
+        statusCode?: number;
+      }
+    ) {
       super(message);
       this.name = "ApiError";
+      this.fields = options?.fields;
+      this.details = options?.details;
+      this.statusCode = options?.statusCode;
     }
   },
   createTicketRequest: vi.fn(),
