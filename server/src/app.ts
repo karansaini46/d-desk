@@ -5,8 +5,10 @@ import express, {
 } from "express";
 import aiRouter from "./routes/ai.routes.ts";
 import authRouter from "./auth.ts";
+import chatRouter from "./chat.ts";
 import notificationsRouter from "./notifications.ts";
 import projectsRouter from "./projects.ts";
+import { invitesRouter, projectTeamRouter } from "./team.ts";
 import ticketsRouter from "./tickets.ts";
 import usersRouter from "./users.ts";
 import workspaceTicketsRouter from "./workspace-tickets.ts";
@@ -70,8 +72,11 @@ export function createApp(prismaClient: PrismaClient = prisma) {
   app.get("/health", getHealth);
   app.use("/ai", aiRouter);
   app.use("/auth", authRouter);
+  app.use("/invites", invitesRouter);
   app.use("/notifications", notificationsRouter);
   app.use("/projects", projectsRouter);
+  app.use("/projects/:projectId/chat", chatRouter);
+  app.use("/projects/:projectId/team", projectTeamRouter);
   app.use("/projects/:id/tickets", ticketsRouter);
   app.use("/tickets", workspaceTicketsRouter);
   app.use("/users", usersRouter);

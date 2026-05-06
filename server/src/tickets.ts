@@ -15,6 +15,10 @@ import {
 } from "./generated/prisma/client.ts";
 import { validateBody } from "./middleware/validate-body.ts";
 import {
+  canAssignProjectUser,
+  findAccessibleProject,
+} from "./project-access.ts";
+import {
   emitNotificationCreated,
   emitProjectUpdated,
   emitTicketCreated,
@@ -297,21 +301,9 @@ function sendCreateFailure(response: Response): void {
   response.status(500).json({ error: bulkCreateFailureMessage });
 }
 
-async function findOwnedProject(
-  prisma: PrismaClient,
-  projectId: string,
-  ownerId: string
-) {
-  return prisma.project.findFirst({
-    where: {
-      id: projectId,
-      ownerId,
-    },
-  });
-}
-
 async function validateAssigneeId(
   prisma: PrismaClient,
+  project: Pick<Project, "id" | "ownerId">,
   assigneeId: string | null | undefined,
   response: Response
 ): Promise<boolean> {
@@ -319,12 +311,14 @@ async function validateAssigneeId(
     return true;
   }
 
-  const assignee = await prisma.user.findUnique({
-    where: { id: assigneeId },
-  });
+  const assigneeCanAccessProject = await canAssignProjectUser(
+    prisma,
+    project,
+    assigneeId
+  );
 
-  if (!assignee) {
-    sendBadRequest(response, "assigneeId must reference an existing user.");
+  if (!assigneeCanAccessProject) {
+    sendBadRequest(response, "assigneeId must reference a project member.");
     return false;
   }
 
@@ -410,7 +404,11 @@ export async function listTickets(
     return;
   }
 
-  const project = await findOwnedProject(prisma, projectId, request.user.id);
+  const project = await findAccessibleProject(
+    prisma,
+    projectId,
+    request.user.id
+  );
 
   if (!project) {
     sendNotFound(response);
@@ -450,7 +448,11 @@ export async function createTicket(
     return;
   }
 
-  const project = await findOwnedProject(prisma, projectId, request.user.id);
+  const project = await findAccessibleProject(
+    prisma,
+    projectId,
+    request.user.id
+  );
 
   if (!project) {
     sendNotFound(response);
@@ -458,7 +460,7 @@ export async function createTicket(
   }
 
   const assigneeId = body.assigneeId?.trim() || null;
-  if (!(await validateAssigneeId(prisma, assigneeId, response))) {
+  if (!(await validateAssigneeId(prisma, project, assigneeId, response))) {
     return;
   }
 
@@ -544,7 +546,11 @@ export async function createTicketsBulk(
     return;
   }
 
-  const project = await findOwnedProject(prisma, projectId, request.user.id);
+  const project = await findAccessibleProject(
+    prisma,
+    projectId,
+    request.user.id
+  );
 
   if (!project) {
     sendNotFound(response);
@@ -674,7 +680,11 @@ export async function duplicateTicket(
     return;
   }
 
-  const project = await findOwnedProject(prisma, projectId, request.user.id);
+  const project = await findAccessibleProject(
+    prisma,
+    projectId,
+    request.user.id
+  );
 
   if (!project) {
     sendNotFound(response);
@@ -826,7 +836,11 @@ export async function updateTicket(
     return;
   }
 
-  const project = await findOwnedProject(prisma, projectId, request.user.id);
+  const project = await findAccessibleProject(
+    prisma,
+    projectId,
+    request.user.id
+  );
 
   if (!project) {
     sendNotFound(response);
@@ -846,7 +860,7 @@ export async function updateTicket(
     return;
   }
 
-  if (!(await validateAssigneeId(prisma, data.assigneeId, response))) {
+  if (!(await validateAssigneeId(prisma, project, data.assigneeId, response))) {
     return;
   }
 
@@ -958,7 +972,11 @@ export async function deleteTicket(
     return;
   }
 
-  const project = await findOwnedProject(prisma, projectId, request.user.id);
+  const project = await findAccessibleProject(
+    prisma,
+    projectId,
+    request.user.id
+  );
 
   if (!project) {
     sendNotFound(response);

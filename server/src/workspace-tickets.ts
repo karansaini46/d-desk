@@ -82,7 +82,16 @@ export async function listWorkspaceTickets(
   const tickets = await getPrisma(request).ticket.findMany({
     where: {
       project: {
-        ownerId: request.user.id,
+        OR: [
+          { ownerId: request.user.id },
+          {
+            members: {
+              some: {
+                userId: request.user.id,
+              },
+            },
+          },
+        ],
       },
     },
     include: {

@@ -59,6 +59,9 @@ afterEach(async () => {
 async function cleanupDatabase() {
   // Delete in order to respect foreign key constraints
   await testPrisma.refreshToken.deleteMany();
+  await testPrisma.projectChatMessage.deleteMany();
+  await testPrisma.projectInvitation.deleteMany();
+  await testPrisma.projectMember.deleteMany();
   await testPrisma.ticket.deleteMany();
   await testPrisma.project.deleteMany();
   await testPrisma.user.deleteMany();

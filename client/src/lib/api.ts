@@ -50,6 +50,7 @@ export type Project = {
     cancelled: number;
   };
   progress: number;
+  currentUserRole: "owner" | "member";
   lastActivityAt: string;
   updatedAt: string;
 };
@@ -147,6 +148,39 @@ export type Notification = {
   projectId: string | null;
   ticketId: string | null;
   readAt: string | null;
+  createdAt: string;
+};
+
+export type ProjectTeamMember = {
+  id: string;
+  user: AuthUser;
+  createdAt: string;
+};
+
+export type ProjectInvitation = {
+  id: string;
+  email: string;
+  invitedBy: AuthUser;
+  expiresAt: string;
+  createdAt: string;
+};
+
+export type ProjectTeam = {
+  owner: AuthUser;
+  members: ProjectTeamMember[];
+  invitations: ProjectInvitation[];
+};
+
+export type CreateInvitationResponse = {
+  invitation: ProjectInvitation;
+  inviteUrl: string;
+};
+
+export type ProjectChatMessage = {
+  id: string;
+  projectId: string;
+  message: string;
+  author: AuthUser;
   createdAt: string;
 };
 
@@ -362,6 +396,108 @@ export async function updateProjectRequest({
     return response.data.project;
   } catch (error) {
     throw getApiError(error, "Unable to update project.");
+  }
+}
+
+export async function getProjectTeamRequest(
+  projectId: string
+): Promise<ProjectTeam> {
+  try {
+    const response = await api.get<ProjectTeam>(`/projects/${projectId}/team`);
+    return response.data;
+  } catch (error) {
+    throw getApiError(error, "Unable to load project team.");
+  }
+}
+
+export async function createProjectInvitationRequest({
+  email,
+  projectId,
+}: {
+  email: string;
+  projectId: string;
+}): Promise<CreateInvitationResponse> {
+  try {
+    const response = await api.post<CreateInvitationResponse>(
+      `/projects/${projectId}/team/invitations`,
+      { email }
+    );
+    return response.data;
+  } catch (error) {
+    throw getApiError(error, "Unable to create invitation.");
+  }
+}
+
+export async function cancelProjectInvitationRequest({
+  invitationId,
+  projectId,
+}: {
+  invitationId: string;
+  projectId: string;
+}): Promise<void> {
+  try {
+    await api.delete(`/projects/${projectId}/team/invitations/${invitationId}`);
+  } catch (error) {
+    throw getApiError(error, "Unable to cancel invitation.");
+  }
+}
+
+export async function removeProjectMemberRequest({
+  memberId,
+  projectId,
+}: {
+  memberId: string;
+  projectId: string;
+}): Promise<void> {
+  try {
+    await api.delete(`/projects/${projectId}/team/members/${memberId}`);
+  } catch (error) {
+    throw getApiError(error, "Unable to remove member.");
+  }
+}
+
+export async function acceptInviteRequest(token: string): Promise<{
+  project: Pick<Project, "id" | "name">;
+}> {
+  try {
+    const response = await api.post<{ project: Pick<Project, "id" | "name"> }>(
+      `/invites/${token}/accept`,
+      {}
+    );
+    return response.data;
+  } catch (error) {
+    throw getApiError(error, "Unable to accept invitation.");
+  }
+}
+
+export async function listProjectChatMessagesRequest(
+  projectId: string
+): Promise<ProjectChatMessage[]> {
+  try {
+    const response = await api.get<{ messages: ProjectChatMessage[] }>(
+      `/projects/${projectId}/chat`
+    );
+    return response.data.messages;
+  } catch (error) {
+    throw getApiError(error, "Unable to load project chat.");
+  }
+}
+
+export async function createProjectChatMessageRequest({
+  message,
+  projectId,
+}: {
+  message: string;
+  projectId: string;
+}): Promise<ProjectChatMessage> {
+  try {
+    const response = await api.post<{ message: ProjectChatMessage }>(
+      `/projects/${projectId}/chat`,
+      { message }
+    );
+    return response.data.message;
+  } catch (error) {
+    throw getApiError(error, "Unable to send message.");
   }
 }
 

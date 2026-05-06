@@ -85,6 +85,7 @@ export function DashboardPage() {
           cancelled: 0,
         },
         progress: 0,
+        currentUserRole: "owner",
         lastActivityAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };

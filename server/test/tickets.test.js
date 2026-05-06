@@ -86,9 +86,40 @@ function createPrismaStub() {
       updatedAt: createDate(2),
     },
   ];
+  const members = [
+    {
+      id: "member-1",
+      projectId: "project-1",
+      userId: "user-2",
+      createdAt: createDate(),
+      updatedAt: createDate(),
+    },
+  ];
   const activities = [];
   const notifications = [];
   const createManyCalls = [];
+
+  function projectMatchesAccess(project, where) {
+    if (where.id && project.id !== where.id) {
+      return false;
+    }
+
+    if (!where.OR) {
+      return project.ownerId === where.ownerId;
+    }
+
+    return where.OR.some((condition) => {
+      if (condition.ownerId) {
+        return project.ownerId === condition.ownerId;
+      }
+
+      const userId = condition.members?.some?.userId;
+
+      return members.some(
+        (member) => member.projectId === project.id && member.userId === userId
+      );
+    });
+  }
 
   function attachAssignee(ticket) {
     const assignee = users.find((user) => user.id === ticket.assigneeId);
@@ -112,10 +143,8 @@ function createPrismaStub() {
     project: {
       async findFirst({ where }) {
         return (
-          projects.find(
-            (project) =>
-              project.id === where.id && project.ownerId === where.ownerId
-          ) ?? null
+          projects.find((project) => projectMatchesAccess(project, where)) ??
+          null
         );
       },
       async update({ where, data }) {
@@ -237,6 +266,17 @@ function createPrismaStub() {
     user: {
       async findUnique({ where }) {
         return users.find((user) => user.id === where.id) ?? null;
+      },
+    },
+    projectMember: {
+      async findUnique({ where }) {
+        return (
+          members.find(
+            (member) =>
+              member.projectId === where.projectId_userId.projectId &&
+              member.userId === where.projectId_userId.userId
+          ) ?? null
+        );
       },
     },
     ticketActivity: {

@@ -13,6 +13,28 @@ process.env.JWT_ACCESS_SECRET = "test-access-secret";
 function createPrismaStub() {
   const users = [];
   const projects = [];
+  const members = [];
+  function projectMatchesAccess(project, where) {
+    if (where.id && project.id !== where.id) {
+      return false;
+    }
+
+    if (!where.OR) {
+      return project.ownerId === where.ownerId;
+    }
+
+    return where.OR.some((condition) => {
+      if (condition.ownerId) {
+        return project.ownerId === condition.ownerId;
+      }
+
+      const userId = condition.members?.some?.userId;
+
+      return members.some(
+        (member) => member.projectId === project.id && member.userId === userId
+      );
+    });
+  }
   const prisma = {
     project: {
       async create({ data }) {
@@ -30,10 +52,8 @@ function createPrismaStub() {
       },
       async findFirst({ where }) {
         return (
-          projects.find(
-            (project) =>
-              project.id === where.id && project.ownerId === where.ownerId
-          ) ?? null
+          projects.find((project) => projectMatchesAccess(project, where)) ??
+          null
         );
       },
     },
@@ -59,6 +79,7 @@ function createPrismaStub() {
   };
 
   return {
+    members,
     prisma,
     projects,
     users,

@@ -6,6 +6,7 @@ import {
   type AuthenticatedUser,
 } from "./auth-middleware.ts";
 import type { PrismaClient } from "./generated/prisma/client.ts";
+import { getProjectAccessWhere } from "./project-access.ts";
 
 export type TicketEventPayload = {
   id: string;
@@ -48,6 +49,30 @@ export type NotificationEventPayload = {
   createdAt: Date;
 };
 
+export type ChatMessageEventPayload = {
+  id: string;
+  projectId: string;
+  message: string;
+  author: AuthenticatedUser;
+  createdAt: Date;
+};
+
+export type ProjectTeamEventPayload = {
+  owner: AuthenticatedUser;
+  members: Array<{
+    id: string;
+    user: AuthenticatedUser;
+    createdAt: Date;
+  }>;
+  invitations: Array<{
+    id: string;
+    email: string;
+    invitedBy: AuthenticatedUser;
+    expiresAt: Date;
+    createdAt: Date;
+  }>;
+};
+
 type ServerToClientEvents = {
   connected: (payload: { user: AuthenticatedUser }) => void;
   "ticket:created": (payload: {
@@ -62,6 +87,14 @@ type ServerToClientEvents = {
   "project:updated": (payload: { project: ProjectEventPayload }) => void;
   "notification:created": (payload: {
     notification: NotificationEventPayload;
+  }) => void;
+  "chat:message-created": (payload: {
+    projectId: string;
+    message: ChatMessageEventPayload;
+  }) => void;
+  "project:team-updated": (payload: {
+    projectId: string;
+    team: ProjectTeamEventPayload;
   }) => void;
 };
 
@@ -156,10 +189,7 @@ async function canAccessProject(
   userId: string
 ): Promise<boolean> {
   const project = await prisma.project.findFirst({
-    where: {
-      id: projectId,
-      ownerId: userId,
-    },
+    where: getProjectAccessWhere(projectId, userId),
   });
 
   return Boolean(project);
@@ -208,6 +238,24 @@ export function emitNotificationCreated(
   socketServer
     ?.to(getUserRoom(payload.userId))
     .emit("notification:created", { notification: payload.notification });
+}
+
+export function emitChatMessageCreated(
+  socketServer: BoardSocketServer | undefined,
+  payload: { projectId: string; message: ChatMessageEventPayload }
+): void {
+  socketServer
+    ?.to(getProjectRoom(payload.projectId))
+    .emit("chat:message-created", payload);
+}
+
+export function emitProjectTeamUpdated(
+  socketServer: BoardSocketServer | undefined,
+  payload: { projectId: string; team: ProjectTeamEventPayload }
+): void {
+  socketServer
+    ?.to(getProjectRoom(payload.projectId))
+    .emit("project:team-updated", payload);
 }
 
 export function createSocketServer(

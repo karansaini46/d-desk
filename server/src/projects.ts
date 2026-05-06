@@ -8,6 +8,7 @@ import {
   type Ticket,
 } from "./generated/prisma/client.ts";
 import { validateBody } from "./middleware/validate-body.ts";
+import { findOwnedProject } from "./project-access.ts";
 import { emitProjectUpdated, type BoardSocketServer } from "./socket.ts";
 
 type ProjectWithTickets = Project & {
@@ -107,7 +108,7 @@ function getLastActivityAt(project: ProjectWithTickets): Date {
   }, project.updatedAt);
 }
 
-function serializeProject(project: ProjectWithTickets) {
+function serializeProject(project: ProjectWithTickets, currentUserId: string) {
   const ticketCount = project._count?.tickets ?? project.tickets?.length ?? 0;
   const statusCounts = getStatusCounts(project.tickets);
   const progress =
@@ -120,6 +121,7 @@ function serializeProject(project: ProjectWithTickets) {
     ticketCount,
     statusCounts,
     progress,
+    currentUserRole: project.ownerId === currentUserId ? "owner" : "member",
     lastActivityAt: getLastActivityAt(project),
     updatedAt: project.updatedAt,
   };
@@ -165,22 +167,20 @@ async function findProjectByName(
   });
 }
 
-async function findOwnedProject(
-  prisma: PrismaClient,
-  projectId: string,
-  ownerId: string
-) {
-  return prisma.project.findFirst({
-    where: {
-      id: projectId,
-      ownerId,
-    },
-  });
-}
-
-async function findProjects(prisma: PrismaClient, ownerId: string) {
+async function findProjects(prisma: PrismaClient, userId: string) {
   return prisma.project.findMany({
-    where: { ownerId },
+    where: {
+      OR: [
+        { ownerId: userId },
+        {
+          members: {
+            some: {
+              userId,
+            },
+          },
+        },
+      ],
+    },
     include: {
       tickets: {
         select: {
@@ -209,7 +209,11 @@ export async function listProjects(
 
   const projects = await findProjects(getPrisma(request), request.user.id);
 
-  response.status(200).json({ projects: projects.map(serializeProject) });
+  response.status(200).json({
+    projects: projects.map((project) =>
+      serializeProject(project, request.user!.id)
+    ),
+  });
 }
 
 export async function getProjectsDashboard(
@@ -222,7 +226,9 @@ export async function getProjectsDashboard(
   }
 
   const projects = await findProjects(getPrisma(request), request.user.id);
-  const serializedProjects = projects.map(serializeProject);
+  const serializedProjects = projects.map((project) =>
+    serializeProject(project, request.user!.id)
+  );
   const startOfWeek = getStartOfWeek();
   const stats = projects.reduce(
     (totals, project) => {
@@ -294,7 +300,9 @@ export async function createProject(
     },
   });
 
-  response.status(201).json({ project: serializeProject(project) });
+  response.status(201).json({
+    project: serializeProject(project, request.user.id),
+  });
 }
 
 export async function updateProject(
@@ -374,7 +382,9 @@ export async function updateProject(
     project: serializeProjectEvent(project),
   });
 
-  response.status(200).json({ project: serializeProject(project) });
+  response.status(200).json({
+    project: serializeProject(project, request.user.id),
+  });
 }
 
 export default projectsRouter;

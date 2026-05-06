@@ -17,6 +17,8 @@ import {
 } from "@/components/BoardColumnView";
 import { CommandPalette } from "@/components/CommandPalette";
 import { NotificationsDropdown } from "@/components/NotificationsDropdown";
+import { ProjectChatPanel } from "@/components/ProjectChatPanel";
+import { ProjectTeamModal } from "@/components/ProjectTeamModal";
 import { ShortcutsModal } from "@/components/ShortcutsModal";
 import { TicketDetailPanel } from "@/components/TicketDetailPanel";
 import { TicketListView } from "@/components/TicketListView";
@@ -26,12 +28,13 @@ import {
   createTicketRequest,
   deleteTicketRequest,
   duplicateTicketRequest,
+  getProjectTeamRequest,
   listProjectsRequest,
   listTicketsRequest,
-  listUsersRequest,
   updateProjectRequest,
   updateTicketRequest,
   type Project,
+  type ProjectTeam,
   type Ticket,
   type TicketPriority,
   type TicketStatus,
@@ -68,6 +71,10 @@ const projectsQueryKey = ["projects"] as const;
 
 function getTicketsQueryKey(projectId: string) {
   return ["project-tickets", projectId] as const;
+}
+
+function getProjectTeamQueryKey(projectId: string) {
+  return ["project-team", projectId] as const;
 }
 
 function getDisplayError(error: unknown): string {
@@ -172,6 +179,7 @@ export function BoardPage() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [isProjectNameEditing, setIsProjectNameEditing] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isTeamOpen, setIsTeamOpen] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [priorityFilter, setPriorityFilter] = useState<TicketPriority | "all">(
     "all"
@@ -188,14 +196,19 @@ export function BoardPage() {
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
   const queryKey = useMemo(() => getTicketsQueryKey(projectId), [projectId]);
+  const teamQueryKey = useMemo(
+    () => getProjectTeamQueryKey(projectId),
+    [projectId]
+  );
 
   const projectsQuery = useQuery({
     queryKey: projectsQueryKey,
     queryFn: listProjectsRequest,
   });
-  const usersQuery = useQuery({
-    queryKey: ["users"],
-    queryFn: listUsersRequest,
+  const teamQuery = useQuery({
+    queryKey: teamQueryKey,
+    queryFn: () => getProjectTeamRequest(projectId),
+    enabled: projectId.length > 0,
   });
   const ticketsQuery = useQuery({
     queryKey,
@@ -207,7 +220,17 @@ export function BoardPage() {
     [projectsQuery.data]
   );
   const project = projects.find((item) => item.id === projectId) ?? null;
-  const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
+  const isProjectOwner = project?.currentUserRole === "owner";
+  const users = useMemo(() => {
+    if (!teamQuery.data) {
+      return [];
+    }
+
+    return [
+      teamQuery.data.owner,
+      ...teamQuery.data.members.map((member) => member.user),
+    ];
+  }, [teamQuery.data]);
 
   useEffect(() => {
     if (!projectId) {
@@ -273,6 +296,16 @@ export function BoardPage() {
         )
       );
     };
+    const handleTeamUpdated = (payload: {
+      projectId: string;
+      team: ProjectTeam;
+    }) => {
+      if (payload.projectId !== projectId) {
+        return;
+      }
+
+      queryClient.setQueryData(teamQueryKey, payload.team);
+    };
     const handleConnect = () => {
       joinProjectRoom(projectId, (payload) => {
         if (!payload.ok) {
@@ -285,6 +318,7 @@ export function BoardPage() {
     socket.on("ticket:updated", handleTicketUpdated);
     socket.on("ticket:deleted", handleTicketDeleted);
     socket.on("project:updated", handleProjectUpdated);
+    socket.on("project:team-updated", handleTeamUpdated);
     socket.on("connect", handleConnect);
     joinProjectRoom(projectId, (payload) => {
       if (!payload.ok) {
@@ -299,8 +333,9 @@ export function BoardPage() {
       socket.off("ticket:updated", handleTicketUpdated);
       socket.off("ticket:deleted", handleTicketDeleted);
       socket.off("project:updated", handleProjectUpdated);
+      socket.off("project:team-updated", handleTeamUpdated);
     };
-  }, [projectId, queryClient, queryKey]);
+  }, [projectId, queryClient, queryKey, teamQueryKey]);
 
   const createTicketMutation = useMutation<
     Ticket,
@@ -601,7 +636,7 @@ export function BoardPage() {
 
     setIsProjectNameEditing(false);
 
-    if (!project || !name || name === project.name) {
+    if (!project || !isProjectOwner || !name || name === project.name) {
       setProjectNameDraft(project?.name ?? "");
       return;
     }
@@ -619,7 +654,7 @@ export function BoardPage() {
               <p className="text-section-header uppercase text-accent">
                 Project Board
               </p>
-              {isProjectNameEditing ? (
+              {isProjectNameEditing && isProjectOwner ? (
                 <input
                   autoFocus
                   className="mt-3 w-full max-w-xl border-0 bg-transparent p-0 text-5xl font-semibold leading-tight text-text-primary focus:shadow-none"
@@ -639,8 +674,14 @@ export function BoardPage() {
                 />
               ) : (
                 <button
-                  className="mt-3 block max-w-full truncate text-left text-5xl font-semibold leading-tight text-text-primary hover:text-accent"
+                  className={`mt-3 block max-w-full truncate text-left text-5xl font-semibold leading-tight text-text-primary ${
+                    isProjectOwner ? "hover:text-accent" : "cursor-default"
+                  }`}
                   onClick={() => {
+                    if (!isProjectOwner) {
+                      return;
+                    }
+
                     setProjectNameDraft(project?.name ?? "");
                     setIsProjectNameEditing(true);
                   }}
@@ -652,6 +693,14 @@ export function BoardPage() {
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <NotificationsDropdown />
+              <button
+                className="btn-ghost"
+                disabled={!projectId}
+                onClick={() => setIsTeamOpen(true)}
+                type="button"
+              >
+                Team
+              </button>
               <button
                 className="btn-primary"
                 disabled={!projectId}
@@ -808,6 +857,8 @@ export function BoardPage() {
           )
         ) : null}
 
+        {projectId ? <ProjectChatPanel projectId={projectId} /> : null}
+
         <footer className="mt-auto text-[11px] text-[#3a3a3a]">
           Press ? for shortcuts
         </footer>
@@ -831,6 +882,14 @@ export function BoardPage() {
 
       {isShortcutsOpen ? (
         <ShortcutsModal onClose={() => setIsShortcutsOpen(false)} />
+      ) : null}
+
+      {isTeamOpen && projectId ? (
+        <ProjectTeamModal
+          isOwner={isProjectOwner}
+          onClose={() => setIsTeamOpen(false)}
+          projectId={projectId}
+        />
       ) : null}
     </main>
   );

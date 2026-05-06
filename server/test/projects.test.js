@@ -58,6 +58,25 @@ function createPrismaStub() {
       projectId: "project-2",
     },
   ];
+  const members = [];
+
+  function projectMatchesAccess(project, where) {
+    if (!where?.OR) {
+      return project.ownerId === where.ownerId;
+    }
+
+    return where.OR.some((condition) => {
+      if (condition.ownerId) {
+        return project.ownerId === condition.ownerId;
+      }
+
+      const userId = condition.members?.some?.userId;
+
+      return members.some(
+        (member) => member.projectId === project.id && member.userId === userId
+      );
+    });
+  }
 
   function attachCount(project) {
     return {
@@ -73,7 +92,7 @@ function createPrismaStub() {
     project: {
       async findMany({ where }) {
         return projects
-          .filter((project) => project.ownerId === where.ownerId)
+          .filter((project) => projectMatchesAccess(project, where))
           .sort((left, right) => right.updatedAt - left.updatedAt)
           .map(attachCount);
       },

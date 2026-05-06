@@ -1,5 +1,11 @@
 import { io, type Socket } from "socket.io-client";
-import type { Notification, Project, Ticket } from "@/lib/api";
+import type {
+  Notification,
+  Project,
+  ProjectChatMessage,
+  ProjectTeam,
+  Ticket,
+} from "@/lib/api";
 
 type ProjectSocketPayload = Pick<
   Project,
@@ -18,6 +24,14 @@ type ServerToClientEvents = {
   "ticket:deleted": (payload: { projectId: string; ticketId: string }) => void;
   "project:updated": (payload: { project: ProjectSocketPayload }) => void;
   "notification:created": (payload: { notification: Notification }) => void;
+  "chat:message-created": (payload: {
+    projectId: string;
+    message: ProjectChatMessage;
+  }) => void;
+  "project:team-updated": (payload: {
+    projectId: string;
+    team: ProjectTeam;
+  }) => void;
 };
 
 type ClientToServerEvents = {

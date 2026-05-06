@@ -25,16 +25,20 @@ enum TicketPriority {
 }
 
 model User {
-  id              String    @id @default(cuid())
-  email           String    @unique
-  name            String
-  passwordHash    String
-  refreshTokens   RefreshToken[]
-  projects        Project[] @relation("ProjectOwner")
-  assignedTickets Ticket[] @relation("TicketAssignee")
-  notifications   Notification[]
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id                   String              @id @default(cuid())
+  email                String              @unique
+  name                 String
+  passwordHash         String
+  refreshTokens        RefreshToken[]
+  projects             Project[]           @relation("ProjectOwner")
+  projectMemberships   ProjectMember[]
+  projectInvitations   ProjectInvitation[] @relation("ProjectInvitationInviter")
+  acceptedInvitations  ProjectInvitation[] @relation("ProjectInvitationAccepter")
+  assignedTickets      Ticket[]            @relation("TicketAssignee")
+  chatMessages         ProjectChatMessage[]
+  notifications        Notification[]
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 }
 
 model RefreshToken {
@@ -52,18 +56,55 @@ model RefreshToken {
 }
 
 model Project {
-  id          String   @id @default(cuid())
-  name        String
-  description String?
-  ownerId     String
-  owner       User     @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  tickets     Ticket[]
+  id            String               @id @default(cuid())
+  name          String
+  description   String?
+  ownerId       String
+  owner         User                 @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members       ProjectMember[]
+  invitations   ProjectInvitation[]
+  tickets       Ticket[]
+  chatMessages  ProjectChatMessage[]
   notifications Notification[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
   @@unique([ownerId, name])
   @@index([ownerId])
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model ProjectInvitation {
+  id           String    @id @default(cuid())
+  projectId    String
+  email        String
+  tokenHash    String    @unique
+  invitedById  String
+  acceptedById String?
+  acceptedAt   DateTime?
+  cancelledAt  DateTime?
+  expiresAt    DateTime
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy    User      @relation("ProjectInvitationInviter", fields: [invitedById], references: [id], onDelete: Cascade)
+  acceptedBy   User?     @relation("ProjectInvitationAccepter", fields: [acceptedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([projectId, email])
+  @@index([email])
+  @@index([expiresAt])
 }
 
 model Ticket {
@@ -99,6 +140,19 @@ model TicketActivity {
   createdAt DateTime @default(now())
 
   @@index([ticketId])
+}
+
+model ProjectChatMessage {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  message   String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([userId])
 }
 
 model Notification {
