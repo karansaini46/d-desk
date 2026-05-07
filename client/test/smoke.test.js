@@ -1,8 +1,8 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import App from "../src/App";
 
-test("client entrypoint exists", () => {
-  assert.equal(existsSync(new URL("../src/main.jsx", import.meta.url)), true);
+describe("client entrypoint", () => {
+  it("loads the root component", () => {
+    expect(App).toBeTypeOf("function");
+  });
 });
-

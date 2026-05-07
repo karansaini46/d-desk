@@ -1,0 +1,148 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color: #f0f0f0;
+  background: #0a0a0a;
+  font-family: "Inter", system-ui, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  background: #0a0a0a;
+  color: #f0f0f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Global scrollbar styling */
+::-webkit-scrollbar {
+  width: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a2a2a;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a3a;
+}
+
+/* Remove blue focus outlines */
+*:focus {
+  outline: none;
+}
+
+/* Base component styles */
+@layer base {
+  input,
+  select,
+  textarea {
+    @apply bg-surface border border-surface-border text-text-primary placeholder-text-tertiary rounded-button p-[10px_12px] text-body transition-all duration-150;
+  }
+
+  input:focus,
+  select:focus,
+  textarea:focus {
+    @apply border-accent shadow-glow-focus;
+  }
+
+  button {
+    @apply transition-all duration-150;
+  }
+
+  /* Primary button */
+  .btn-primary {
+    @apply bg-accent text-white font-medium text-button px-4 py-2 rounded-button hover:bg-accent-hover active:scale-95;
+  }
+
+  /* Ghost button */
+  .btn-ghost {
+    @apply bg-transparent border border-elevated-border text-text-muted font-medium text-button px-4 py-2 rounded-button hover:border-accent hover:text-text-primary;
+  }
+
+  /* Card base */
+  .card {
+    @apply bg-surface border border-surface-border rounded-card transition-all duration-150;
+  }
+
+  .card-hover {
+    @apply hover:border-elevated-border hover:shadow-glow;
+  }
+
+  /* Modal base */
+  .modal-overlay {
+    @apply fixed inset-0 bg-black bg-opacity-70 backdrop-blur-sm z-50 flex items-center justify-center p-4;
+  }
+
+  .modal-content {
+    @apply bg-elevated border border-elevated-border rounded-modal max-w-lg w-full animate-modal-in;
+  }
+
+  /* Skeleton loader */
+  .skeleton {
+    @apply bg-skeleton rounded;
+    background-image: linear-gradient(
+      90deg,
+      #161616 0px,
+      #1f1f1f 40px,
+      #161616 80px
+    );
+    background-size: 1000px 100%;
+    animation: shimmer 2s infinite;
+  }
+
+  /* Priority badges */
+  .priority-low {
+    @apply bg-priority-low-bg text-priority-low text-label rounded-badge px-[6px] py-[2px] uppercase;
+  }
+
+  .priority-medium {
+    @apply bg-priority-medium-bg text-priority-medium text-label rounded-badge px-[6px] py-[2px] uppercase;
+  }
+
+  .priority-high {
+    @apply bg-priority-high-bg text-priority-high text-label rounded-badge px-[6px] py-[2px] uppercase;
+  }
+
+  .priority-urgent {
+    @apply bg-accent/10 text-accent text-label rounded-badge px-[6px] py-[2px] uppercase;
+  }
+
+  /* Navbar */
+  .navbar {
+    @apply h-12 bg-bg-primary border-b border-border-subtle;
+  }
+
+  /* Project card */
+  .project-card {
+    @apply card card-hover p-5;
+  }
+
+  /* Kanban column */
+  .kanban-column {
+    @apply bg-kanban-column rounded-card min-h-[200px];
+  }
+
+  /* Ticket card */
+  .ticket-card {
+    @apply card card-hover p-[14px] cursor-move;
+  }
+
+  /* Drag ghost */
+  .drag-ghost {
+    @apply opacity-50 border-accent shadow-glow-accent;
+  }
+}
