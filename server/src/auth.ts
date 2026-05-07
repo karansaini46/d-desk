@@ -286,12 +286,10 @@ export async function register(
       return;
     }
 
-    response
-      .status(500)
-      .json({
-        error:
-          error instanceof Error ? error.message : "Unable to register user.",
-      });
+    response.status(500).json({
+      error:
+        error instanceof Error ? error.message : "Unable to register user.",
+    });
   }
 }
 

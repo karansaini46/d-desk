@@ -8,7 +8,7 @@ import {
   type Ticket,
 } from "./generated/prisma/client.ts";
 import { validateBody } from "./middleware/validate-body.ts";
-import { findOwnedProject } from "./project-access.ts";
+import { findOwnedProject, getProjectAccessWhere } from "./project-access.ts";
 import { emitProjectUpdated, type BoardSocketServer } from "./socket.ts";
 
 type ProjectWithTickets = Project & {
@@ -44,11 +44,13 @@ projectsRouter.use(requireAuth);
 projectsRouter.get("/", listProjects);
 projectsRouter.get("/dashboard", getProjectsDashboard);
 projectsRouter.post("/", validateBody(projectBodySchema), createProject);
+projectsRouter.get("/:projectId", getProject);
 projectsRouter.patch(
   "/:projectId",
   validateBody(updateProjectBodySchema),
   updateProject
 );
+projectsRouter.delete("/:projectId", deleteProject);
 
 function getPrisma(request: Request): PrismaClient {
   return request.app.locals.prisma as PrismaClient;
@@ -305,6 +307,49 @@ export async function createProject(
   });
 }
 
+export async function getProject(
+  request: Request,
+  response: Response
+): Promise<void> {
+  if (!request.user) {
+    sendUnauthorized(response);
+    return;
+  }
+
+  const projectId = getRouteParam(request.params.projectId);
+
+  if (!projectId) {
+    sendNotFound(response);
+    return;
+  }
+
+  const project = await getPrisma(request).project.findFirst({
+    where: getProjectAccessWhere(projectId, request.user.id),
+    include: {
+      tickets: {
+        select: {
+          status: true,
+          updatedAt: true,
+        },
+      },
+      _count: {
+        select: {
+          tickets: true,
+        },
+      },
+    },
+  });
+
+  if (!project) {
+    sendNotFound(response);
+    return;
+  }
+
+  response.status(200).json({
+    project: serializeProject(project, request.user.id),
+  });
+}
+
 export async function updateProject(
   request: Request,
   response: Response
@@ -385,6 +430,40 @@ export async function updateProject(
   response.status(200).json({
     project: serializeProject(project, request.user.id),
   });
+}
+
+export async function deleteProject(
+  request: Request,
+  response: Response
+): Promise<void> {
+  if (!request.user) {
+    sendUnauthorized(response);
+    return;
+  }
+
+  const projectId = getRouteParam(request.params.projectId);
+
+  if (!projectId) {
+    sendNotFound(response);
+    return;
+  }
+
+  const project = await findOwnedProject(
+    getPrisma(request),
+    projectId,
+    request.user.id
+  );
+
+  if (!project) {
+    sendNotFound(response);
+    return;
+  }
+
+  await getPrisma(request).project.delete({
+    where: { id: project.id },
+  });
+
+  response.status(204).send();
 }
 
 export default projectsRouter;
