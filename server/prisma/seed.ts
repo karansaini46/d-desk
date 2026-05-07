@@ -13,7 +13,7 @@ function getDatabaseUrl(): string {
 }
 
 const adapter = new PrismaPg({
-  connectionString: getDatabaseUrl()
+  connectionString: getDatabaseUrl(),
 });
 
 const prisma = new PrismaClient({ adapter });
@@ -24,43 +24,44 @@ async function main(): Promise<void> {
     update: { name: "Primary Owner" },
     create: {
       email: "owner@example.com",
-      name: "Primary Owner"
-    }
+      name: "Primary Owner",
+    },
   });
 
   const project = await prisma.project.upsert({
     where: {
       ownerId_name: {
         ownerId: user.id,
-        name: "Support Platform"
-      }
+        name: "Support Platform",
+      },
     },
     update: {
-      description: "Initial seeded project"
+      description: "Initial seeded project",
     },
     create: {
       name: "Support Platform",
       description: "Initial seeded project",
-      ownerId: user.id
-    }
+      ownerId: user.id,
+    },
   });
 
   const existingTicket = await prisma.ticket.findFirst({
     where: {
       projectId: project.id,
-      title: "Initial triage setup"
-    }
+      title: "Initial triage setup",
+    },
   });
 
   if (!existingTicket) {
     await prisma.ticket.create({
       data: {
         title: "Initial triage setup",
-        description: "Verify the first seeded ticket exists for local development.",
+        description:
+          "Verify the first seeded ticket exists for local development.",
         status: TicketStatus.TODO,
         projectId: project.id,
-        assigneeId: user.id
-      }
+        assigneeId: user.id,
+      },
     });
   }
 }

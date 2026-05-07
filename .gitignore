@@ -10,3 +10,4 @@ coverage
 !server/.env
 !server/.env.example
 server/src/generated
+.husky/_
