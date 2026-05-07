@@ -1,7 +1,11 @@
 import "dotenv/config";
 import bcrypt from "bcrypt";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient, TicketStatus } from "../src/generated/prisma/client.ts";
+import {
+  PrismaClient,
+  TicketPriority,
+  TicketStatus,
+} from "../src/generated/prisma/client.ts";
 
 function getDatabaseUrl(): string {
   const connectionString = process.env.DATABASE_URL;
@@ -62,10 +66,12 @@ async function main(): Promise<void> {
   if (!existingTicket) {
     await prisma.ticket.create({
       data: {
+        ticketNumber: 1,
         title: "Initial triage setup",
         description:
           "Verify the first seeded ticket exists for local development.",
         status: TicketStatus.TODO,
+        priority: TicketPriority.MEDIUM,
         projectId: project.id,
         assigneeId: user.id,
       },

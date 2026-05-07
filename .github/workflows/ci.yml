@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Pull request checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: test_supportdesk
+          POSTGRES_PASSWORD: supportdesk
+          POSTGRES_USER: supportdesk
+        options: >-
+          --health-cmd "pg_isready -U supportdesk -d test_supportdesk"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    env:
+      BCRYPT_SALT_ROUNDS: 4
+      DATABASE_URL: postgresql://supportdesk:supportdesk@localhost:5432/test_supportdesk?schema=public
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_ACCESS_SECRET: test-access-secret
+      JWT_REFRESH_EXPIRES_IN: 7d
+      JWT_REFRESH_SECRET: test-refresh-secret
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter server prisma:generate
+
+      - name: Prepare database
+        working-directory: server
+        run: pnpm exec prisma migrate deploy --schema ./prisma/schema.prisma
+
+      - name: Run CI checks
+        run: pnpm run ci:checks

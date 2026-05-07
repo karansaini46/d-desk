@@ -1,6 +1,20 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { AuthContext } from "@/auth/AuthContext";
-import { loginRequest, registerRequest, type AuthUser } from "@/lib/api";
+import {
+  loginRequest,
+  logoutRequest,
+  refreshRequest,
+  registerRequest,
+  setApiAccessToken,
+  type AuthUser,
+} from "@/lib/api";
+import { disconnectSocket } from "@/lib/socket";
 
 type LoginPayload = {
   email: string;
@@ -11,17 +25,55 @@ type RegisterPayload = LoginPayload & {
   name: string;
 };
 
+type AuthResponse = {
+  user: AuthUser;
+  tokens: {
+    accessToken: string;
+  };
+};
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [user, setUser] = useState<AuthUser | null>(null);
 
-  const applyAuthResponse = useCallback(
-    (response: { user: AuthUser; tokens: { accessToken: string } }) => {
-      setUser(response.user);
-      setAccessToken(response.tokens.accessToken);
-    },
-    []
-  );
+  const clearAuth = useCallback(() => {
+    disconnectSocket();
+    setUser(null);
+    setAccessToken(null);
+    setApiAccessToken(null);
+  }, []);
+
+  const applyAuthResponse = useCallback((response: AuthResponse) => {
+    setUser(response.user);
+    setAccessToken(response.tokens.accessToken);
+    setApiAccessToken(response.tokens.accessToken);
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    refreshRequest()
+      .then((response) => {
+        if (isMounted) {
+          applyAuthResponse(response);
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          clearAuth();
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [applyAuthResponse, clearAuth]);
 
   const login = useCallback(
     async (payload: LoginPayload) => {
@@ -37,20 +89,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyAuthResponse]
   );
 
-  const logout = useCallback(() => {
-    setUser(null);
-    setAccessToken(null);
-  }, []);
+  const logout = useCallback(async () => {
+    try {
+      await logoutRequest();
+    } finally {
+      clearAuth();
+    }
+  }, [clearAuth]);
 
   const value = useMemo(
     () => ({
       accessToken,
+      isLoading,
       user,
       login,
       registerUser,
       logout,
     }),
-    [accessToken, user, login, registerUser, logout]
+    [accessToken, isLoading, user, login, registerUser, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

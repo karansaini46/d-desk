@@ -1,105 +1,158 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import test from "node:test";
 
+import jwt from "jsonwebtoken";
+
+import { createApp } from "../dist/app.js";
 import {
   createProject,
   deleteProject,
   getProject,
   listProjects,
-  updateProject,
 } from "../dist/projects.js";
 
-function createProjectRecord(projects, data) {
-  const now = new Date();
+process.env.JWT_ACCESS_SECRET = "test-access-secret";
 
-  return {
-    id: `project-${projects.length + 1}`,
-    name: data.name,
-    description: data.description ?? null,
-    ownerId: data.ownerId,
-    createdAt: now,
-    updatedAt: now,
-  };
+function createDate(offset = 0) {
+  return new Date(Date.UTC(2026, 3, 29, 12, offset, 0));
 }
 
 function createPrismaStub() {
-  const projects = [];
-  const tickets = [];
+  const users = [
+    {
+      id: "user-1",
+      email: "owner@example.com",
+      name: "Owner",
+    },
+    {
+      id: "user-2",
+      email: "other@example.com",
+      name: "Other",
+    },
+  ];
+  const projects = [
+    {
+      id: "project-1",
+      name: "Support",
+      description: "Customer support work",
+      ownerId: "user-1",
+      createdAt: createDate(0),
+      updatedAt: createDate(1),
+    },
+    {
+      id: "project-2",
+      name: "Private",
+      description: null,
+      ownerId: "user-2",
+      createdAt: createDate(0),
+      updatedAt: createDate(2),
+    },
+  ];
+  const tickets = [
+    {
+      id: "ticket-1",
+      projectId: "project-1",
+      status: "TODO",
+      updatedAt: createDate(4),
+    },
+    {
+      id: "ticket-2",
+      projectId: "project-1",
+      status: "DONE",
+      updatedAt: createDate(5),
+    },
+    {
+      id: "ticket-3",
+      projectId: "project-2",
+      status: "TODO",
+      updatedAt: createDate(6),
+    },
+  ];
+  const members = [];
+
+  function projectMatchesAccess(project, where) {
+    if (where?.id && project.id !== where.id) {
+      return false;
+    }
+
+    if (!where?.OR) {
+      return project.ownerId === where.ownerId;
+    }
+
+    return where.OR.some((condition) => {
+      if (condition.ownerId) {
+        return project.ownerId === condition.ownerId;
+      }
+
+      const userId = condition.members?.some?.userId;
+
+      return members.some(
+        (member) => member.projectId === project.id && member.userId === userId
+      );
+    });
+  }
+
+  function attachCount(project) {
+    const projectTickets = tickets.filter(
+      (ticket) => ticket.projectId === project.id
+    );
+
+    return {
+      ...project,
+      tickets: projectTickets,
+      _count: {
+        tickets: projectTickets.length,
+      },
+    };
+  }
+
   const prisma = {
     project: {
-      async findMany({ where, orderBy }) {
-        const matchingProjects = projects.filter(
-          (project) => project.ownerId === where.ownerId
-        );
-
-        if (orderBy?.createdAt === "asc") {
-          return matchingProjects.sort((left, right) => {
-            return left.createdAt.getTime() - right.createdAt.getTime();
-          });
-        }
-
-        return matchingProjects;
-      },
-      async create({ data }) {
-        if (
-          projects.some(
-            (project) =>
-              project.ownerId === data.ownerId && project.name === data.name
-          )
-        ) {
-          throw { code: "P2002" };
-        }
-
-        const project = createProjectRecord(projects, data);
-        projects.push(project);
-
-        return project;
+      async findMany({ where }) {
+        return projects
+          .filter((project) => projectMatchesAccess(project, where))
+          .sort((left, right) => right.updatedAt - left.updatedAt)
+          .map(attachCount);
       },
       async findFirst({ where }) {
+        const project =
+          projects.find((candidate) =>
+            projectMatchesAccess(candidate, where)
+          ) ?? null;
+
+        return project ? attachCount(project) : null;
+      },
+      async findUnique({ where }) {
         return (
           projects.find(
             (project) =>
-              project.id === where.id && project.ownerId === where.ownerId
+              project.ownerId === where.ownerId_name.ownerId &&
+              project.name === where.ownerId_name.name
           ) ?? null
         );
       },
-      async findUnique({ where }) {
-        return projects.find((project) => project.id === where.id) ?? null;
+      async create({ data }) {
+        const project = {
+          id: `project-${projects.length + 1}`,
+          name: data.name,
+          description: data.description,
+          ownerId: data.ownerId,
+          createdAt: createDate(3),
+          updatedAt: createDate(3),
+        };
+
+        projects.push(project);
+
+        return attachCount(project);
       },
-      async updateMany({ where, data }) {
-        const project = projects.find(
-          (candidate) =>
-            candidate.id === where.id && candidate.ownerId === where.ownerId
-        );
-
-        if (!project) {
-          return { count: 0 };
-        }
-
-        if (
-          data.name &&
-          projects.some(
-            (candidate) =>
-              candidate.id !== project.id &&
-              candidate.ownerId === project.ownerId &&
-              candidate.name === data.name
-          )
-        ) {
-          throw { code: "P2002" };
-        }
-
-        Object.assign(project, data, { updatedAt: new Date() });
-
-        return { count: 1 };
-      },
-      async deleteMany({ where }) {
+      async delete({ where }) {
         const projectIndex = projects.findIndex(
-          (project) =>
-            project.id === where.id && project.ownerId === where.ownerId
+          (project) => project.id === where.id
         );
 
         if (projectIndex === -1) {
-          return { count: 0 };
+          throw new Error("Project not found.");
         }
 
         const [project] = projects.splice(projectIndex, 1);
@@ -110,26 +163,78 @@ function createPrismaStub() {
           }
         }
 
-        return { count: 1 };
+        return project;
       },
     },
-    async $transaction(callback) {
-      return callback(prisma);
+    user: {
+      async findUnique({ where }) {
+        return users.find((user) => user.id === where.id) ?? null;
+      },
     },
   };
 
   return {
     prisma,
     projects,
-    tickets,
   };
+}
+
+async function startServer(prisma) {
+  const app = createApp(prisma);
+  const httpServer = createServer(app);
+
+  await new Promise((resolve) => {
+    httpServer.listen(0, "127.0.0.1", resolve);
+  });
+
+  const address = httpServer.address();
+
+  assert(address && typeof address === "object");
+
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    async close() {
+      await new Promise((resolve, reject) => {
+        httpServer.close((error) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+function createAccessToken() {
+  return jwt.sign(
+    {
+      sub: "user-1",
+      email: "owner@example.com",
+    },
+    process.env.JWT_ACCESS_SECRET,
+    { expiresIn: "15m" }
+  );
+}
+
+async function postProject(server, body) {
+  return fetch(`${server.url}/projects`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${createAccessToken()}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
 }
 
 function createMockResponse() {
   return {
     body: undefined,
-    statusCode: undefined,
     ended: false,
+    statusCode: undefined,
     status(code) {
       this.statusCode = code;
       return this;
@@ -146,7 +251,7 @@ function createMockResponse() {
   };
 }
 
-function createMockRequest({ body = {}, params = {}, prisma, user }) {
+function createMockRequest({ body = {}, params = {}, prisma, user } = {}) {
   return {
     app: {
       locals: {
@@ -155,216 +260,188 @@ function createMockRequest({ body = {}, params = {}, prisma, user }) {
     },
     body,
     params,
-    user,
+    user: user ?? {
+      id: "user-1",
+      email: "owner@example.com",
+      name: "Owner",
+    },
   };
 }
 
-test("GET /projects returns only the authenticated user's projects", async () => {
-  const { prisma, projects } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
-  projects.push(
-    createProjectRecord(projects, {
-      name: "Owned",
-      description: "Visible",
-      ownerId: user.id,
-    }),
-    createProjectRecord(projects, {
-      name: "Other",
-      description: "Hidden",
-      ownerId: "user-2",
-    })
-  );
+test("GET /projects returns projects for the current user with ticket counts", async () => {
+  const { prisma } = createPrismaStub();
   const response = createMockResponse();
 
-  await listProjects(createMockRequest({ prisma, user }), response);
+  await listProjects(createMockRequest({ prisma }), response);
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.projects.length, 1);
-  assert.equal(response.body.projects[0].name, "Owned");
+  assert.equal(response.body.projects[0].id, "project-1");
+  assert.equal(response.body.projects[0].ticketCount, 2);
+  assert.equal(response.body.projects[0].ownerId, undefined);
 });
 
-test("POST /projects validates name and creates an owned project", async () => {
-  const { prisma, projects } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
-  const invalidResponse = createMockResponse();
+test("GET /projects returns an empty list when no projects exist", async () => {
+  const { prisma } = createPrismaStub();
+  const response = createMockResponse();
 
-  await createProject(
+  await listProjects(
     createMockRequest({
-      body: { description: "Missing name" },
       prisma,
-      user,
+      user: {
+        id: "user-3",
+        email: "empty@example.com",
+        name: "Empty",
+      },
     }),
-    invalidResponse
+    response
   );
 
-  assert.equal(invalidResponse.statusCode, 400);
-  assert.deepEqual(invalidResponse.body, { error: "name is required." });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, { projects: [] });
+});
 
+test("GET /projects/:id returns an accessible project with ticket counts", async () => {
+  const { prisma } = createPrismaStub();
+  const response = createMockResponse();
+
+  await getProject(
+    createMockRequest({
+      params: { projectId: "project-1" },
+      prisma,
+    }),
+    response
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.project.id, "project-1");
+  assert.equal(response.body.project.ticketCount, 2);
+  assert.equal(response.body.project.ownerId, undefined);
+});
+
+test("GET /projects/:id returns 404 for another user's project", async () => {
+  const { prisma } = createPrismaStub();
+  const response = createMockResponse();
+
+  await getProject(
+    createMockRequest({
+      params: { projectId: "project-2" },
+      prisma,
+    }),
+    response
+  );
+
+  assert.equal(response.statusCode, 404);
+  assert.deepEqual(response.body, { error: "Not found." });
+});
+
+test("POST /projects creates a project for the current user", async () => {
+  const { prisma, projects } = createPrismaStub();
   const response = createMockResponse();
 
   await createProject(
     createMockRequest({
-      body: { name: "  Roadmap  ", description: "  Q2 priorities  " },
       prisma,
-      user,
+      body: {
+        name: " Product Roadmap ",
+        description: " Launch planning ",
+      },
     }),
     response
   );
 
   assert.equal(response.statusCode, 201);
-  assert.equal(response.body.project.name, "Roadmap");
-  assert.equal(response.body.project.description, "Q2 priorities");
-  assert.equal(response.body.project.ownerId, user.id);
-  assert.equal(projects.length, 1);
+  assert.equal(response.body.project.name, "Product Roadmap");
+  assert.equal(response.body.project.description, "Launch planning");
+  assert.equal(response.body.project.ticketCount, 0);
+  assert.equal(projects.at(-1).ownerId, "user-1");
 });
 
-test("GET /projects/:id returns 404 for another user's project", async () => {
+test("DELETE /projects/:id deletes an owned project and its tickets", async () => {
   const { prisma, projects } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
-  const project = createProjectRecord(projects, {
-    name: "Other",
-    ownerId: "user-2",
-  });
-  projects.push(project);
-  const response = createMockResponse();
-
-  await getProject(
-    createMockRequest({
-      params: { id: project.id },
-      prisma,
-      user,
-    }),
-    response
-  );
-
-  assert.equal(response.statusCode, 404);
-  assert.deepEqual(response.body, { error: "Project not found." });
-});
-
-test("PATCH /projects/:id supports partial updates and validates name", async () => {
-  const { prisma, projects } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
-  const project = createProjectRecord(projects, {
-    name: "Original",
-    description: "Initial",
-    ownerId: user.id,
-  });
-  projects.push(project);
-
-  const invalidResponse = createMockResponse();
-  await updateProject(
-    createMockRequest({
-      body: { name: " " },
-      params: { id: project.id },
-      prisma,
-      user,
-    }),
-    invalidResponse
-  );
-
-  assert.equal(invalidResponse.statusCode, 400);
-  assert.deepEqual(invalidResponse.body, {
-    error: "name must be a non-empty string.",
-  });
-
-  const response = createMockResponse();
-  await updateProject(
-    createMockRequest({
-      body: { description: null },
-      params: { id: project.id },
-      prisma,
-      user,
-    }),
-    response
-  );
-
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.body.project.name, "Original");
-  assert.equal(response.body.project.description, null);
-});
-
-test("PATCH /projects/:id returns 404 for another user's project", async () => {
-  const { prisma, projects } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
-  const project = createProjectRecord(projects, {
-    name: "Other",
-    ownerId: "user-2",
-  });
-  projects.push(project);
-  const response = createMockResponse();
-
-  await updateProject(
-    createMockRequest({
-      body: { name: "Updated" },
-      params: { id: project.id },
-      prisma,
-      user,
-    }),
-    response
-  );
-
-  assert.equal(response.statusCode, 404);
-  assert.deepEqual(response.body, { error: "Project not found." });
-});
-
-test("DELETE /projects/:id deletes an owned project and associated tickets", async () => {
-  const { prisma, projects, tickets } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
-  const project = createProjectRecord(projects, {
-    name: "Deletable",
-    ownerId: user.id,
-  });
-  projects.push(project);
-  tickets.push(
-    { id: "ticket-1", projectId: project.id },
-    { id: "ticket-2", projectId: project.id },
-    { id: "ticket-3", projectId: "project-other" }
-  );
   const response = createMockResponse();
 
   await deleteProject(
     createMockRequest({
-      params: { id: project.id },
+      params: { projectId: "project-1" },
       prisma,
-      user,
     }),
     response
   );
 
   assert.equal(response.statusCode, 204);
-  assert.equal(projects.length, 0);
+  assert.equal(response.ended, true);
   assert.deepEqual(
-    tickets.map((ticket) => ticket.id),
-    ["ticket-3"]
+    projects.map((project) => project.id),
+    ["project-2"]
   );
 });
 
-test("project names must be unique per owner", async () => {
-  const { prisma } = createPrismaStub();
-  const user = { id: "user-1", email: "one@example.com", name: "One" };
+test("DELETE /projects/:id returns 404 for another user's project", async () => {
+  const { prisma, projects } = createPrismaStub();
+  const response = createMockResponse();
 
-  await createProject(
+  await deleteProject(
     createMockRequest({
-      body: { name: "Roadmap" },
+      params: { projectId: "project-2" },
       prisma,
-      user,
     }),
-    createMockResponse()
+    response
   );
 
+  assert.equal(response.statusCode, 404);
+  assert.deepEqual(response.body, { error: "Not found." });
+  assert.equal(projects.length, 2);
+});
+
+test("POST /projects validates project payloads", async () => {
+  const { prisma } = createPrismaStub();
+  const server = await startServer(prisma);
+
+  try {
+    const missingNameResponse = await postProject(server, {
+      name: " ",
+    });
+    const missingNameBody = await missingNameResponse.json();
+    const invalidDescriptionResponse = await postProject(server, {
+      name: "New Project",
+      description: 42,
+    });
+    const invalidDescriptionBody = await invalidDescriptionResponse.json();
+
+    assert.equal(missingNameResponse.status, 400);
+    assert.deepEqual(missingNameBody, {
+      error: "Invalid request body.",
+      fields: {
+        name: ["name is required."],
+      },
+    });
+    assert.equal(invalidDescriptionResponse.status, 400);
+    assert.deepEqual(invalidDescriptionBody, {
+      error: "Invalid request body.",
+      fields: {
+        description: ["description must be a string."],
+      },
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test("POST /projects returns 409 for duplicate project names", async () => {
+  const { prisma } = createPrismaStub();
   const response = createMockResponse();
 
   await createProject(
     createMockRequest({
-      body: { name: "Roadmap" },
       prisma,
-      user,
+      body: {
+        name: "Support",
+      },
     }),
     response
   );
 
   assert.equal(response.statusCode, 409);
-  assert.deepEqual(response.body, {
-    error: "A project with that name already exists.",
-  });
+  assert.equal(response.body.error, "A project with that name already exists.");
 });

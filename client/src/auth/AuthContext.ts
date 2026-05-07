@@ -12,10 +12,11 @@ type RegisterPayload = LoginPayload & {
 
 export type AuthContextValue = {
   accessToken: string | null;
+  isLoading: boolean;
   user: AuthUser | null;
   login: (payload: LoginPayload) => Promise<void>;
   registerUser: (payload: RegisterPayload) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

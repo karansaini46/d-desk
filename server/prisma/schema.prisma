@@ -14,18 +14,31 @@ enum TicketStatus {
   TODO
   IN_PROGRESS
   DONE
+  CANCELLED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
 }
 
 model User {
-  id              String    @id @default(cuid())
-  email           String    @unique
-  name            String
-  passwordHash    String
-  refreshTokens   RefreshToken[]
-  projects        Project[] @relation("ProjectOwner")
-  assignedTickets Ticket[] @relation("TicketAssignee")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id                   String              @id @default(cuid())
+  email                String              @unique
+  name                 String
+  passwordHash         String
+  refreshTokens        RefreshToken[]
+  projects             Project[]           @relation("ProjectOwner")
+  projectMemberships   ProjectMember[]
+  projectInvitations   ProjectInvitation[] @relation("ProjectInvitationInviter")
+  acceptedInvitations  ProjectInvitation[] @relation("ProjectInvitationAccepter")
+  assignedTickets      Ticket[]            @relation("TicketAssignee")
+  chatMessages         ProjectChatMessage[]
+  notifications        Notification[]
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 }
 
 model RefreshToken {
@@ -43,31 +56,119 @@ model RefreshToken {
 }
 
 model Project {
-  id          String   @id @default(cuid())
-  name        String
-  description String?
-  ownerId     String
-  owner       User     @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  tickets     Ticket[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id            String               @id @default(cuid())
+  name          String
+  description   String?
+  ownerId       String
+  owner         User                 @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members       ProjectMember[]
+  invitations   ProjectInvitation[]
+  tickets       Ticket[]
+  chatMessages  ProjectChatMessage[]
+  notifications Notification[]
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
   @@unique([ownerId, name])
   @@index([ownerId])
 }
 
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model ProjectInvitation {
+  id           String    @id @default(cuid())
+  projectId    String
+  email        String
+  tokenHash    String    @unique
+  invitedById  String
+  acceptedById String?
+  acceptedAt   DateTime?
+  cancelledAt  DateTime?
+  expiresAt    DateTime
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy    User      @relation("ProjectInvitationInviter", fields: [invitedById], references: [id], onDelete: Cascade)
+  acceptedBy   User?     @relation("ProjectInvitationAccepter", fields: [acceptedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([projectId, email])
+  @@index([email])
+  @@index([expiresAt])
+}
+
 model Ticket {
-  id          String       @id @default(cuid())
-  title       String
-  description String?
-  status      TicketStatus @default(TODO)
-  projectId   String
-  assigneeId  String?
-  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  assignee    User?        @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id                          String       @id @default(cuid())
+  ticketNumber                Int
+  title                       String
+  description                 String?
+  acceptanceCriteria          String[]     @default([])
+  completedAcceptanceCriteria String[]     @default([])
+  labels                      String[]     @default([])
+  dueDate                     DateTime?
+  status                      TicketStatus @default(TODO)
+  priority                    TicketPriority @default(MEDIUM)
+  projectId                   String
+  assigneeId                  String?
+  project                     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee                    User?        @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  activities                  TicketActivity[]
+  notifications               Notification[]
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
 
   @@index([projectId])
   @@index([assigneeId])
+  @@unique([projectId, ticketNumber])
+}
+
+model TicketActivity {
+  id        String   @id @default(cuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([ticketId])
+}
+
+model ProjectChatMessage {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  message   String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([userId])
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId   String?
+  project     Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ticketId    String?
+  ticket      Ticket?   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  action      String
+  projectName String
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, readAt, createdAt])
+  @@index([projectId])
+  @@index([ticketId])
 }
