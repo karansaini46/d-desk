@@ -66,6 +66,7 @@ async function main(): Promise<void> {
   if (!existingTicket) {
     await prisma.ticket.create({
       data: {
+        ticketNumber: 1,
         title: "Initial triage setup",
         description:
           "Verify the first seeded ticket exists for local development.",

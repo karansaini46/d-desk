@@ -1,15 +1,16 @@
 import bcrypt from "bcrypt";
 import { createHash, randomUUID } from "node:crypto";
-import { Router, type Request, type Response } from "express";
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import jwt, { type JwtPayload, type SignOptions } from "jsonwebtoken";
+import { z } from "zod";
 import { requireAuth } from "./auth-middleware.ts";
 import type { PrismaClient, User } from "./generated/prisma/client.ts";
-
-type AuthRequestBody = {
-  email?: unknown;
-  name?: unknown;
-  password?: unknown;
-};
+import { validateBody } from "./middleware/validate-body.ts";
 
 type AuthUser = Pick<User, "id" | "email" | "name" | "passwordHash">;
 type RefreshTokenPayload = JwtPayload & {
@@ -33,12 +34,29 @@ const DEFAULT_REFRESH_TOKEN_TTL: NonNullable<SignOptions["expiresIn"]> = "7d";
 const DEFAULT_BCRYPT_SALT_ROUNDS = 12;
 const REFRESH_TOKEN_COOKIE_NAME = "refresh_token";
 
+const nonEmptyString = (message: string) =>
+  z.string().refine((value) => value.trim().length > 0, { message });
+
+const registerBodySchema = z.object({
+  name: z.string("name is required.").trim().min(1, "name is required."),
+  email: z.string("email is required.").trim().min(1, "email is required."),
+  password: nonEmptyString("password is required."),
+});
+const loginBodySchema = z.object({
+  email: z.string("email is required.").trim().min(1, "email is required."),
+  password: nonEmptyString("password is required."),
+});
+const emptyBodySchema = z.object({}).strict();
+
+type RegisterRequestBody = z.infer<typeof registerBodySchema>;
+type LoginRequestBody = z.infer<typeof loginBodySchema>;
+
 const authRouter = Router();
 
-authRouter.post("/register", register);
-authRouter.post("/login", login);
-authRouter.post("/refresh", refresh);
-authRouter.post("/logout", logout);
+authRouter.post("/register", validateBody(registerBodySchema), register);
+authRouter.post("/login", validateBody(loginBodySchema), login);
+authRouter.post("/refresh", validateBody(emptyBodySchema), refresh);
+authRouter.post("/logout", validateBody(emptyBodySchema), logout);
 authRouter.get("/me", requireAuth, getCurrentUser);
 
 function getPrisma(request: Request): PrismaClient {
@@ -74,10 +92,6 @@ function getSaltRounds(): number {
   }
 
   return DEFAULT_BCRYPT_SALT_ROUNDS;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
 }
 
 function normalizeEmail(email: string): string {
@@ -153,12 +167,6 @@ async function createTokenPair(
   };
 }
 
-function sendInvalidPayload(response: Response): void {
-  response
-    .status(400)
-    .json({ error: "name, email, and password are required." });
-}
-
 function sendInvalidCredentials(response: Response): void {
   response.status(401).json({ error: "Invalid email or password." });
 }
@@ -168,20 +176,24 @@ function sendForbidden(response: Response): void {
 }
 
 function setRefreshTokenCookie(response: Response, refreshToken: string): void {
+  const isProduction = process.env.NODE_ENV === "production";
+
   response.cookie(REFRESH_TOKEN_COOKIE_NAME, refreshToken, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isProduction ? "none" : "lax",
+    secure: isProduction,
     path: "/auth",
     expires: getRefreshTokenExpiration(refreshToken),
   });
 }
 
 function clearRefreshTokenCookie(response: Response): void {
+  const isProduction = process.env.NODE_ENV === "production";
+
   response.clearCookie(REFRESH_TOKEN_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isProduction ? "none" : "lax",
+    secure: isProduction,
     path: "/auth",
   });
 }
@@ -225,19 +237,10 @@ async function sendAuthSuccess(
 
 export async function register(
   request: Request,
-  response: Response
+  response: Response,
+  next?: NextFunction
 ): Promise<void> {
-  const body = request.body as AuthRequestBody;
-
-  if (
-    !isNonEmptyString(body?.name) ||
-    !isNonEmptyString(body?.email) ||
-    !isNonEmptyString(body?.password)
-  ) {
-    sendInvalidPayload(response);
-    return;
-  }
-
+  const body = request.body as RegisterRequestBody;
   const prisma = getPrisma(request);
   const email = normalizeEmail(body.email);
   const name = body.name.trim();
@@ -278,7 +281,17 @@ export async function register(
       return;
     }
 
-    response.status(500).json({ error: "Unable to register user." });
+    if (next) {
+      next(error);
+      return;
+    }
+
+    response
+      .status(500)
+      .json({
+        error:
+          error instanceof Error ? error.message : "Unable to register user.",
+      });
   }
 }
 
@@ -286,13 +299,7 @@ export async function login(
   request: Request,
   response: Response
 ): Promise<void> {
-  const body = request.body as AuthRequestBody;
-
-  if (!isNonEmptyString(body?.email) || !isNonEmptyString(body?.password)) {
-    response.status(400).json({ error: "email and password are required." });
-    return;
-  }
-
+  const body = request.body as LoginRequestBody;
   const prisma = getPrisma(request);
   const email = normalizeEmail(body.email);
   const password = body.password;
