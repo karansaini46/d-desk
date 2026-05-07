@@ -1,6 +1,7 @@
 import bcrypt from "bcrypt";
+import { createHash, randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import jwt, { type SignOptions } from "jsonwebtoken";
+import jwt, { type JwtPayload, type SignOptions } from "jsonwebtoken";
 import { requireAuth } from "./auth-middleware.ts";
 import type { PrismaClient, User } from "./generated/prisma/client.ts";
 
@@ -11,15 +12,32 @@ type AuthRequestBody = {
 };
 
 type AuthUser = Pick<User, "id" | "email" | "name" | "passwordHash">;
+type RefreshTokenPayload = JwtPayload & {
+  sub: string;
+  email?: string;
+};
+type RefreshTokenStore = {
+  refreshToken: {
+    create(args: {
+      data: {
+        userId: string;
+        tokenHash: string;
+        expiresAt: Date;
+      };
+    }): Promise<unknown>;
+  };
+};
 
 const DEFAULT_ACCESS_TOKEN_TTL: NonNullable<SignOptions["expiresIn"]> = "15m";
 const DEFAULT_REFRESH_TOKEN_TTL: NonNullable<SignOptions["expiresIn"]> = "7d";
 const DEFAULT_BCRYPT_SALT_ROUNDS = 12;
+const REFRESH_TOKEN_COOKIE_NAME = "refresh_token";
 
 const authRouter = Router();
 
 authRouter.post("/register", register);
 authRouter.post("/login", login);
+authRouter.post("/refresh", refresh);
 authRouter.get("/me", requireAuth, getCurrentUser);
 
 function getPrisma(request: Request): PrismaClient {
@@ -73,13 +91,41 @@ function sanitizeUser(user: AuthUser): Pick<AuthUser, "id" | "email" | "name"> {
   };
 }
 
-function createTokenPair(user: AuthUser): {
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function isRefreshTokenPayload(
+  payload: string | JwtPayload
+): payload is RefreshTokenPayload {
+  return typeof payload !== "string" && typeof payload.sub === "string";
+}
+
+function getRefreshTokenExpiration(token: string): Date {
+  const payload = jwt.decode(token);
+
+  if (
+    !payload ||
+    typeof payload === "string" ||
+    typeof payload.exp !== "number"
+  ) {
+    throw new Error("Refresh token expiry is unavailable.");
+  }
+
+  return new Date(payload.exp * 1000);
+}
+
+async function createTokenPair(
+  tokenStore: RefreshTokenStore,
+  user: AuthUser
+): Promise<{
   accessToken: string;
   refreshToken: string;
-} {
+}> {
   const payload = {
     sub: user.id,
     email: user.email,
+    jti: randomUUID(),
   };
 
   const accessToken = jwt.sign(payload, getRequiredEnv("JWT_ACCESS_SECRET"), {
@@ -90,6 +136,14 @@ function createTokenPair(user: AuthUser): {
       "JWT_REFRESH_EXPIRES_IN",
       DEFAULT_REFRESH_TOKEN_TTL
     ),
+  });
+
+  await tokenStore.refreshToken.create({
+    data: {
+      userId: user.id,
+      tokenHash: hashToken(refreshToken),
+      expiresAt: getRefreshTokenExpiration(refreshToken),
+    },
   });
 
   return {
@@ -106,6 +160,57 @@ function sendInvalidPayload(response: Response): void {
 
 function sendInvalidCredentials(response: Response): void {
   response.status(401).json({ error: "Invalid email or password." });
+}
+
+function sendForbidden(response: Response): void {
+  response.status(403).json({ error: "Forbidden." });
+}
+
+function setRefreshTokenCookie(response: Response, refreshToken: string): void {
+  response.cookie(REFRESH_TOKEN_COOKIE_NAME, refreshToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/auth",
+    expires: getRefreshTokenExpiration(refreshToken),
+  });
+}
+
+function getRefreshTokenCookie(request: Request): string | null {
+  const cookieHeader = request.get("cookie");
+
+  if (!cookieHeader) {
+    return null;
+  }
+
+  for (const cookie of cookieHeader.split(";")) {
+    const [rawName, ...rawValue] = cookie.trim().split("=");
+
+    if (rawName === REFRESH_TOKEN_COOKIE_NAME) {
+      const value = rawValue.join("=");
+
+      return value ? decodeURIComponent(value) : null;
+    }
+  }
+
+  return null;
+}
+
+async function sendAuthSuccess(
+  response: Response,
+  statusCode: number,
+  tokenStore: RefreshTokenStore,
+  user: AuthUser
+): Promise<void> {
+  const tokens = await createTokenPair(tokenStore, user);
+
+  setRefreshTokenCookie(response, tokens.refreshToken);
+  response.status(statusCode).json({
+    user: sanitizeUser(user),
+    tokens: {
+      accessToken: tokens.accessToken,
+    },
+  });
 }
 
 export async function register(
@@ -149,10 +254,7 @@ export async function register(
       },
     });
 
-    response.status(201).json({
-      user: sanitizeUser(user),
-      tokens: createTokenPair(user),
-    });
+    await sendAuthSuccess(response, 201, prisma, user);
   } catch (error) {
     const code =
       typeof error === "object" && error !== null && "code" in error
@@ -202,12 +304,87 @@ export async function login(
       return;
     }
 
-    response.status(200).json({
-      user: sanitizeUser(user),
-      tokens: createTokenPair(user),
-    });
+    await sendAuthSuccess(response, 200, prisma, user);
   } catch {
     response.status(500).json({ error: "Unable to log in." });
+  }
+}
+
+export async function refresh(
+  request: Request,
+  response: Response
+): Promise<void> {
+  const refreshToken = getRefreshTokenCookie(request);
+
+  if (!refreshToken) {
+    sendForbidden(response);
+    return;
+  }
+  let payload: string | JwtPayload;
+
+  try {
+    payload = jwt.verify(refreshToken, getRequiredEnv("JWT_REFRESH_SECRET"));
+  } catch {
+    sendForbidden(response);
+    return;
+  }
+
+  if (!isRefreshTokenPayload(payload)) {
+    sendForbidden(response);
+    return;
+  }
+
+  const prisma = getPrisma(request);
+  const tokenHash = hashToken(refreshToken);
+
+  try {
+    const tokensAndUser = await prisma.$transaction(async (tx) => {
+      const storedToken = await tx.refreshToken.findUnique({
+        where: { tokenHash },
+        include: { user: true },
+      });
+
+      if (
+        !storedToken ||
+        storedToken.userId !== payload.sub ||
+        storedToken.revokedAt ||
+        storedToken.expiresAt <= new Date()
+      ) {
+        return null;
+      }
+
+      const revokeResult = await tx.refreshToken.updateMany({
+        where: {
+          id: storedToken.id,
+          revokedAt: null,
+        },
+        data: { revokedAt: new Date() },
+      });
+
+      if (revokeResult.count !== 1) {
+        return null;
+      }
+
+      return {
+        tokens: await createTokenPair(tx, storedToken.user),
+        user: storedToken.user,
+      };
+    });
+
+    if (!tokensAndUser) {
+      sendForbidden(response);
+      return;
+    }
+
+    setRefreshTokenCookie(response, tokensAndUser.tokens.refreshToken);
+    response.status(200).json({
+      user: sanitizeUser(tokensAndUser.user),
+      tokens: {
+        accessToken: tokensAndUser.tokens.accessToken,
+      },
+    });
+  } catch {
+    response.status(500).json({ error: "Unable to refresh token." });
   }
 }
 
