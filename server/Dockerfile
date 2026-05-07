@@ -20,8 +20,8 @@ RUN pnpm install --frozen-lockfile
 # Copy source code
 COPY . .
 
-# Prisma's config reads DATABASE_URL while loading, even when only generating
-# the client during image build. Runtime gets the real value from Compose/host env.
+# Prisma reads DATABASE_URL while loading config during image build.
+# Runtime gets the real value from the hosting environment.
 ARG DATABASE_URL="postgresql://supportdesk:supportdesk@localhost:5432/supportdesk?schema=public"
 ENV DATABASE_URL=$DATABASE_URL
 
@@ -46,4 +46,4 @@ EXPOSE 3000
 ENV PORT=3000
 ENV NODE_ENV=production
 
-CMD ["node", "dist/index.js"]
+CMD ["pnpm", "run", "start:deploy"]
