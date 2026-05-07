@@ -4,3 +4,10 @@ dist
 coverage
 .DS_Store
 .codex
+.env
+.env.*
+!.env.example
+!server/.env
+!server/.env.example
+server/src/generated
+.husky/_
