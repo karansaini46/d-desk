@@ -19,6 +19,12 @@ export interface TestProject {
   ownerId: string;
 }
 
+export interface TestProjectMember {
+  id: string;
+  projectId: string;
+  userId: string;
+}
+
 export interface TestTicket {
   id: string;
   ticketNumber: number;
@@ -90,6 +96,24 @@ export async function createTestProject(
     name: project.name,
     description: project.description || undefined,
     ownerId: project.ownerId,
+  };
+}
+
+export async function createTestProjectMember(
+  projectId: string,
+  userId: string
+): Promise<TestProjectMember> {
+  const member = await testPrisma.projectMember.create({
+    data: {
+      projectId,
+      userId,
+    },
+  });
+
+  return {
+    id: member.id,
+    projectId: member.projectId,
+    userId: member.userId,
   };
 }
 
