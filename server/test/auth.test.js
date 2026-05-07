@@ -224,6 +224,37 @@ test("POST /auth/register returns 201, an access token, and an httpOnly refresh 
   assert.equal(response.body.user.passwordHash, undefined);
 });
 
+test("POST /auth/register uses cross-site refresh cookie settings in production", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const { prisma } = createPrismaStub();
+  const request = createMockRequest(
+    {
+      name: "Prod Example",
+      email: "prod@example.com",
+      password: "SuperSecret123!",
+    },
+    prisma
+  );
+  const response = createMockResponse();
+
+  process.env.NODE_ENV = "production";
+
+  try {
+    await register(request, response);
+
+    const refreshTokenCookie = getRefreshTokenCookie(response);
+
+    assert.equal(refreshTokenCookie.options.sameSite, "none");
+    assert.equal(refreshTokenCookie.options.secure, true);
+  } finally {
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+});
+
 test("POST /auth/login returns 401 for a wrong password", async () => {
   const { prisma } = createPrismaStub();
 

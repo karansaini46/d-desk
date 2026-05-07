@@ -13,6 +13,28 @@ process.env.JWT_ACCESS_SECRET = "test-access-secret";
 function createPrismaStub() {
   const users = [];
   const projects = [];
+  const members = [];
+  function projectMatchesAccess(project, where) {
+    if (where.id && project.id !== where.id) {
+      return false;
+    }
+
+    if (!where.OR) {
+      return project.ownerId === where.ownerId;
+    }
+
+    return where.OR.some((condition) => {
+      if (condition.ownerId) {
+        return project.ownerId === condition.ownerId;
+      }
+
+      const userId = condition.members?.some?.userId;
+
+      return members.some(
+        (member) => member.projectId === project.id && member.userId === userId
+      );
+    });
+  }
   const prisma = {
     project: {
       async create({ data }) {
@@ -30,10 +52,8 @@ function createPrismaStub() {
       },
       async findFirst({ where }) {
         return (
-          projects.find(
-            (project) =>
-              project.id === where.id && project.ownerId === where.ownerId
-          ) ?? null
+          projects.find((project) => projectMatchesAccess(project, where)) ??
+          null
         );
       },
     },
@@ -59,6 +79,7 @@ function createPrismaStub() {
   };
 
   return {
+    members,
     prisma,
     projects,
     users,
@@ -172,6 +193,12 @@ async function waitForConnection(socket) {
 async function joinProject(socket, projectId) {
   return new Promise((resolve) => {
     socket.emit("project:join", { projectId }, resolve);
+  });
+}
+
+async function leaveProject(socket, projectId) {
+  return new Promise((resolve) => {
+    socket.emit("project:leave", { projectId }, resolve);
   });
 }
 
@@ -320,6 +347,65 @@ test("socket connection joins an owned project room", async () => {
   }
 });
 
+test("socket connection leaves a project room cleanly", async () => {
+  const { prisma } = createPrismaStub();
+  const user = await prisma.user.create({
+    data: {
+      email: "leave@example.com",
+      name: "Leave Example",
+      passwordHash: "hashed-password",
+    },
+  });
+  const project = await prisma.project.create({
+    data: {
+      name: "Workspace",
+      ownerId: user.id,
+    },
+  });
+  const token = createAccessToken(user);
+  const server = await startServer(prisma);
+  const socket = connect(server.url, {
+    auth: { token },
+  });
+  let receivedEvent = false;
+
+  socket.on("ticket:created", () => {
+    receivedEvent = true;
+  });
+
+  try {
+    await waitForConnection(socket);
+    assert.deepEqual(await joinProject(socket, project.id), { ok: true });
+    assert.deepEqual(await leaveProject(socket, project.id), { ok: true });
+
+    emitTicketCreated(server.socketServer, {
+      projectId: project.id,
+      ticket: {
+        id: "ticket-leave",
+        title: "Confirm cleanup",
+        description: null,
+        acceptanceCriteria: [],
+        status: "todo",
+        priority: "low",
+        projectId: project.id,
+        assigneeId: null,
+        assignee: null,
+        createdAt: new Date("2026-04-29T12:00:00.000Z"),
+        updatedAt: new Date("2026-04-29T12:00:00.000Z"),
+      },
+    });
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    assert.equal(receivedEvent, false);
+  } finally {
+    socket.close();
+    await server.close();
+  }
+});
+
 test("socket connection rejects unauthorized project rooms", async () => {
   const { prisma } = createPrismaStub();
   const owner = await prisma.user.create({
@@ -409,6 +495,7 @@ test("ticket broadcasts reach joined project clients only", async () => {
         id: "ticket-1",
         title: "Review release notes",
         description: "Confirm scope for launch.",
+        acceptanceCriteria: ["Release notes match approved scope"],
         status: "todo",
         priority: "medium",
         projectId: project.id,

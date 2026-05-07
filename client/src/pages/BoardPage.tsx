@@ -4,137 +4,100 @@ import {
   closestCenter,
   type DragEndEvent,
   type DragStartEvent,
-  useDraggable,
-  useDroppable,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, type Socket } from "socket.io-client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { AIBreakdownModal } from "@/components/AIBreakdownModal";
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
-import { Link, useParams } from "react-router-dom";
-import { useAuth } from "@/auth/useAuth";
+  BoardColumnView,
+  type BoardColumn,
+} from "@/components/BoardColumnView";
+import { CommandPalette } from "@/components/CommandPalette";
+import { NotificationsDropdown } from "@/components/NotificationsDropdown";
+import { ProjectChatPanel } from "@/components/ProjectChatPanel";
+import { ProjectTeamModal } from "@/components/ProjectTeamModal";
+import { ShortcutsModal } from "@/components/ShortcutsModal";
+import { TicketDetailPanel } from "@/components/TicketDetailPanel";
+import { TicketListView } from "@/components/TicketListView";
+import type { TicketMenuAction } from "@/components/TicketCard";
+import { priorityLabels } from "@/components/format";
 import {
+  createTicketRequest,
+  deleteTicketRequest,
+  duplicateTicketRequest,
+  getProjectTeamRequest,
+  listProjectsRequest,
   listTicketsRequest,
+  updateProjectRequest,
   updateTicketRequest,
+  type Project,
+  type ProjectTeam,
   type Ticket,
   type TicketPriority,
   type TicketStatus,
   type UpdateTicketPayload,
 } from "@/lib/api";
+import {
+  ensureSocketConnection,
+  joinProjectRoom,
+  leaveProjectRoom,
+} from "@/lib/socket";
 
-type BoardColumn = {
-  status: TicketStatus;
-  title: string;
-};
+export { BoardColumnView } from "@/components/BoardColumnView";
+export { TicketCard } from "@/components/TicketCard";
 
-type TicketForm = {
-  title: string;
-  description: string;
-  status: TicketStatus;
-  priority: TicketPriority;
-};
-
-type ServerToClientEvents = {
-  connected: (payload: { user: unknown }) => void;
-  "ticket:created": (payload: { projectId: string; ticket: Ticket }) => void;
-  "ticket:updated": (payload: { projectId: string; ticket: Ticket }) => void;
-  "ticket:deleted": (payload: { projectId: string; ticketId: string }) => void;
-};
-
-type ClientToServerEvents = {
-  "project:join": (
-    payload: { projectId: string },
-    acknowledge?: (payload: { ok: boolean; error?: string }) => void
-  ) => void;
-};
+type ViewMode = "board" | "list";
 
 const boardColumns: BoardColumn[] = [
   { status: "todo", title: "Todo" },
   { status: "in-progress", title: "In Progress" },
   { status: "done", title: "Done" },
+  { status: "cancelled", title: "Cancelled" },
 ];
 const validStatuses = new Set<TicketStatus>(
   boardColumns.map((column) => column.status)
 );
-const statusTitles = new Map(
-  boardColumns.map((column) => [column.status, column.title])
-);
-const priorityOptions: TicketPriority[] = ["low", "medium", "high"];
-const saveDebounceMs = 450;
-const socketUrl = import.meta.env.VITE_SOCKET_URL as string | undefined;
+const priorityFilterOptions: Array<TicketPriority | "all"> = [
+  "all",
+  "low",
+  "medium",
+  "high",
+  "urgent",
+];
+const projectsQueryKey = ["projects"] as const;
 
 function getTicketsQueryKey(projectId: string) {
   return ["project-tickets", projectId] as const;
 }
 
-function upsertTicket(tickets: Ticket[], nextTicket: Ticket): Ticket[] {
-  const ticketIndex = tickets.findIndex(
-    (ticket) => ticket.id === nextTicket.id
-  );
-
-  if (ticketIndex === -1) {
-    return [...tickets, nextTicket];
-  }
-
-  return tickets.map((ticket) =>
-    ticket.id === nextTicket.id ? nextTicket : ticket
-  );
+function getProjectTeamQueryKey(projectId: string) {
+  return ["project-team", projectId] as const;
 }
 
 function getDisplayError(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
 
-function getTicketForm(ticket: Ticket): TicketForm {
-  return {
-    title: ticket.title,
-    description: ticket.description ?? "",
-    status: ticket.status,
-    priority: ticket.priority,
-  };
-}
+function upsertTicket(tickets: Ticket[], nextTicket: Ticket): Ticket[] {
+  const withoutPending = tickets.filter(
+    (ticket) =>
+      !ticket.id.startsWith("pending-") ||
+      ticket.ticketKey !== nextTicket.ticketKey
+  );
+  const ticketIndex = withoutPending.findIndex(
+    (ticket) => ticket.id === nextTicket.id
+  );
 
-function getTicketPatch(ticket: Ticket, form: TicketForm): UpdateTicketPayload {
-  const patch: UpdateTicketPayload = {};
-  const title = form.title.trim();
-  const description = form.description.trim();
-
-  if (title !== ticket.title) {
-    patch.title = title;
+  if (ticketIndex === -1) {
+    return [...withoutPending, nextTicket];
   }
 
-  if (description !== (ticket.description ?? "")) {
-    patch.description = description || null;
-  }
-
-  if (form.status !== ticket.status) {
-    patch.status = form.status;
-  }
-
-  if (form.priority !== ticket.priority) {
-    patch.priority = form.priority;
-  }
-
-  return patch;
-}
-
-function hasPatchValues(payload: UpdateTicketPayload): boolean {
-  return Object.keys(payload).length > 0;
-}
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
+  return withoutPending.map((ticket) =>
+    ticket.id === nextTicket.id ? nextTicket : ticket
+  );
 }
 
 function groupTicketsByStatus(tickets: Ticket[]) {
@@ -149,416 +112,141 @@ function groupTicketsByStatus(tickets: Ticket[]) {
       todo: [],
       "in-progress": [],
       done: [],
+      cancelled: [],
     }
   );
 }
 
-function TicketCard({
-  isDragging,
-  onOpen,
-  ticket,
+function isEditingElement(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+function createOptimisticTicket({
+  projectId,
+  status,
+  ticketNumber,
+  title,
 }: {
-  isDragging: boolean;
-  onOpen: (ticketId: string) => void;
-  ticket: Ticket;
-}) {
-  const { attributes, listeners, setNodeRef, transform } = useDraggable({
-    id: ticket.id,
-    data: { status: ticket.status },
-  });
-  const style: CSSProperties = {
-    transform: transform
-      ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
-      : undefined,
+  projectId: string;
+  status: TicketStatus;
+  ticketNumber: number;
+  title: string;
+}): Ticket {
+  const now = new Date().toISOString();
+
+  return {
+    id: `pending-${Date.now()}`,
+    ticketNumber,
+    ticketKey: `DD-${String(ticketNumber).padStart(2, "0")}`,
+    title,
+    description: null,
+    acceptanceCriteria: [],
+    completedAcceptanceCriteria: [],
+    labels: [],
+    dueDate: null,
+    status,
+    priority: "medium",
+    projectId,
+    assigneeId: null,
+    assignee: null,
+    activities: [
+      {
+        id: `pending-activity-${Date.now()}`,
+        message: "Created",
+        createdAt: now,
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
   };
-
-  return (
-    <article
-      className={`touch-none rounded-lg border border-slate-700 bg-slate-900 p-4 text-left shadow-lg shadow-slate-950/20 transition hover:border-teal-400/80 focus:outline-none focus:ring-2 focus:ring-teal-300 ${
-        isDragging ? "z-10 opacity-80 ring-2 ring-teal-300" : ""
-      }`}
-      onClick={() => onOpen(ticket.id)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen(ticket.id);
-        }
-      }}
-      ref={setNodeRef}
-      role="button"
-      style={style}
-      tabIndex={0}
-      {...listeners}
-      {...attributes}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="text-base font-semibold leading-snug text-white">
-          {ticket.title}
-        </h3>
-        <span className="shrink-0 rounded-full border border-slate-700 px-2 py-1 text-xs font-semibold uppercase text-slate-300">
-          {ticket.priority}
-        </span>
-      </div>
-
-      {ticket.description ? (
-        <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-300">
-          {ticket.description}
-        </p>
-      ) : null}
-
-      <div className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-400">
-        <span>{statusTitles.get(ticket.status)}</span>
-        <span className="truncate text-right">
-          {ticket.assignee?.name ?? "Unassigned"}
-        </span>
-      </div>
-    </article>
-  );
-}
-
-function BoardColumnView({
-  activeTicketId,
-  column,
-  onOpenTicket,
-  tickets,
-}: {
-  activeTicketId: string | null;
-  column: BoardColumn;
-  onOpenTicket: (ticketId: string) => void;
-  tickets: Ticket[];
-}) {
-  const { isOver, setNodeRef } = useDroppable({ id: column.status });
-
-  return (
-    <section
-      className={`flex min-h-[32rem] w-[18rem] shrink-0 flex-col rounded-lg border bg-slate-900/70 sm:w-[20rem] lg:w-auto lg:min-w-0 ${
-        isOver ? "border-teal-300" : "border-slate-800"
-      }`}
-      ref={setNodeRef}
-    >
-      <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-        <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-slate-200">
-          {column.title}
-        </h2>
-        <span className="rounded-full bg-slate-800 px-2.5 py-1 text-sm font-semibold text-slate-200">
-          {tickets.length}
-        </span>
-      </header>
-
-      <div className="flex flex-1 flex-col gap-3 p-3">
-        {tickets.length > 0 ? (
-          tickets.map((ticket) => (
-            <TicketCard
-              isDragging={activeTicketId === ticket.id}
-              key={ticket.id}
-              onOpen={onOpenTicket}
-              ticket={ticket}
-            />
-          ))
-        ) : (
-          <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-slate-700 px-4 py-8 text-center text-sm text-slate-500">
-            No tickets
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function DetailRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2">
-      <dt className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-        {label}
-      </dt>
-      <dd className="mt-1 break-words text-sm text-slate-200">{value}</dd>
-    </div>
-  );
-}
-
-function TicketDetailPanel({
-  isSaving,
-  onClose,
-  onSave,
-  ticket,
-}: {
-  isSaving: boolean;
-  onClose: () => void;
-  onSave: (ticketId: string, payload: UpdateTicketPayload) => void;
-  ticket: Ticket;
-}) {
-  const [form, setForm] = useState<TicketForm>(() => getTicketForm(ticket));
-  const [hasPendingChanges, setHasPendingChanges] = useState(false);
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ticketIdRef = useRef(ticket.id);
-
-  const clearPendingSave = useCallback(() => {
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = null;
-    }
-  }, []);
-
-  const currentPatch = useMemo(
-    () => getTicketPatch(ticket, form),
-    [form, ticket]
-  );
-  const hasUnsavedChanges =
-    hasPendingChanges || hasPatchValues(currentPatch) || isSaving;
-
-  const requestClose = useCallback(() => {
-    if (
-      hasUnsavedChanges &&
-      !window.confirm("Discard unsaved ticket changes?")
-    ) {
-      return;
-    }
-
-    clearPendingSave();
-    onClose();
-  }, [clearPendingSave, hasUnsavedChanges, onClose]);
-
-  const scheduleSave = useCallback(() => {
-    clearPendingSave();
-
-    if (!form.title.trim()) {
-      setHasPendingChanges(true);
-      return;
-    }
-
-    const payload = getTicketPatch(ticket, form);
-
-    if (!hasPatchValues(payload)) {
-      setHasPendingChanges(false);
-      return;
-    }
-
-    setHasPendingChanges(true);
-    saveTimeoutRef.current = setTimeout(() => {
-      saveTimeoutRef.current = null;
-      onSave(ticket.id, payload);
-    }, saveDebounceMs);
-  }, [clearPendingSave, form, onSave, ticket]);
-
-  useEffect(() => {
-    if (ticketIdRef.current !== ticket.id) {
-      ticketIdRef.current = ticket.id;
-      setForm(getTicketForm(ticket));
-      setHasPendingChanges(false);
-      clearPendingSave();
-    }
-  }, [clearPendingSave, ticket]);
-
-  useEffect(() => {
-    if (!isSaving && !saveTimeoutRef.current) {
-      setHasPendingChanges(hasPatchValues(getTicketPatch(ticket, form)));
-    }
-  }, [form, isSaving, ticket]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        requestClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      clearPendingSave();
-    };
-  }, [clearPendingSave, requestClose]);
-
-  return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/70">
-      <button
-        aria-label="Close ticket details"
-        className="hidden flex-1 cursor-default sm:block"
-        onClick={requestClose}
-        type="button"
-      />
-
-      <aside
-        aria-label="Ticket details"
-        className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 shadow-2xl shadow-slate-950 sm:w-[32rem]"
-      >
-        <header className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-teal-300">
-              Ticket
-            </p>
-            <h2 className="mt-2 text-xl font-bold leading-tight text-white">
-              Details
-            </h2>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-slate-400">
-              {isSaving ? "Saving..." : hasUnsavedChanges ? "Unsaved" : "Saved"}
-            </span>
-            <button
-              className="rounded-md border border-slate-700 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-teal-300 hover:text-teal-200"
-              onClick={requestClose}
-              type="button"
-            >
-              Close
-            </button>
-          </div>
-        </header>
-
-        <div className="flex-1 overflow-y-auto px-5 py-5">
-          <div className="space-y-5">
-            <label className="block">
-              <span className="text-sm font-semibold text-slate-200">
-                Title
-              </span>
-              <input
-                className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-base text-white outline-none transition focus:border-teal-300"
-                onBlur={scheduleSave}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    title: event.target.value,
-                  }))
-                }
-                value={form.title}
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-sm font-semibold text-slate-200">
-                Description
-              </span>
-              <textarea
-                className="mt-2 min-h-40 w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm leading-6 text-white outline-none transition focus:border-teal-300"
-                onBlur={scheduleSave}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    description: event.target.value,
-                  }))
-                }
-                value={form.description}
-              />
-            </label>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block">
-                <span className="text-sm font-semibold text-slate-200">
-                  Status
-                </span>
-                <select
-                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none transition focus:border-teal-300"
-                  onBlur={scheduleSave}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      status: event.target.value as TicketStatus,
-                    }))
-                  }
-                  value={form.status}
-                >
-                  {boardColumns.map((column) => (
-                    <option key={column.status} value={column.status}>
-                      {column.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block">
-                <span className="text-sm font-semibold text-slate-200">
-                  Priority
-                </span>
-                <select
-                  className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm capitalize text-white outline-none transition focus:border-teal-300"
-                  onBlur={scheduleSave}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      priority: event.target.value as TicketPriority,
-                    }))
-                  }
-                  value={form.priority}
-                >
-                  {priorityOptions.map((priority) => (
-                    <option key={priority} value={priority}>
-                      {priority}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <dl className="grid gap-3">
-              <DetailRow label="Ticket ID" value={ticket.id} />
-              <DetailRow label="Project ID" value={ticket.projectId} />
-              <DetailRow
-                label="Assignee ID"
-                value={ticket.assigneeId ?? "None"}
-              />
-              <DetailRow
-                label="Assignee"
-                value={
-                  ticket.assignee
-                    ? `${ticket.assignee.name} (${ticket.assignee.email})`
-                    : "Unassigned"
-                }
-              />
-              <DetailRow label="Created" value={formatDate(ticket.createdAt)} />
-              <DetailRow label="Updated" value={formatDate(ticket.updatedAt)} />
-            </dl>
-          </div>
-        </div>
-      </aside>
-    </div>
-  );
 }
 
 export function BoardPage() {
   const { id } = useParams();
-  const { accessToken } = useAuth();
+  const [searchParams] = useSearchParams();
   const projectId = id ?? "";
   const queryClient = useQueryClient();
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  const [addingStatus, setAddingStatus] = useState<TicketStatus | null>(() =>
+    searchParams.get("newTicket") === "1" ? "todo" : null
+  );
+  const [assigneeFilter, setAssigneeFilter] = useState("all");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [isProjectNameEditing, setIsProjectNameEditing] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isTeamOpen, setIsTeamOpen] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [priorityFilter, setPriorityFilter] = useState<TicketPriority | "all">(
+    "all"
+  );
+  const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(() =>
+    searchParams.get("ticket")
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>("board");
   const didDragRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
   const queryKey = useMemo(() => getTicketsQueryKey(projectId), [projectId]);
+  const teamQueryKey = useMemo(
+    () => getProjectTeamQueryKey(projectId),
+    [projectId]
+  );
 
+  const projectsQuery = useQuery({
+    queryKey: projectsQueryKey,
+    queryFn: listProjectsRequest,
+  });
+  const teamQuery = useQuery({
+    queryKey: teamQueryKey,
+    queryFn: () => getProjectTeamRequest(projectId),
+    enabled: projectId.length > 0,
+  });
   const ticketsQuery = useQuery({
     queryKey,
     queryFn: () => listTicketsRequest(projectId),
     enabled: projectId.length > 0,
   });
+  const projects = useMemo(
+    () => projectsQuery.data ?? [],
+    [projectsQuery.data]
+  );
+  const project = projects.find((item) => item.id === projectId) ?? null;
+  const isProjectOwner = project?.currentUserRole === "owner";
+  const users = useMemo(() => {
+    if (!teamQuery.data) {
+      return [];
+    }
+
+    return [
+      teamQuery.data.owner,
+      ...teamQuery.data.members.map((member) => member.user),
+    ];
+  }, [teamQuery.data]);
 
   useEffect(() => {
-    if (!accessToken || !projectId) {
+    if (!projectId) {
       return;
     }
 
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = socketUrl
-      ? io(socketUrl, {
-          auth: { token: accessToken },
-          reconnection: true,
-        })
-      : io({
-          auth: { token: accessToken },
-          reconnection: true,
-        });
+    const socket = ensureSocketConnection();
 
-    socket.emit("project:join", { projectId }, (payload) => {
-      if (!payload.ok) {
-        setMutationError(payload.error ?? "Unable to join project updates.");
-      }
-    });
+    if (!socket) {
+      return;
+    }
 
-    socket.on("ticket:created", (payload) => {
+    const handleTicketCreated = (payload: {
+      projectId: string;
+      ticket: Ticket;
+    }) => {
       if (payload.projectId !== projectId) {
         return;
       }
@@ -566,9 +254,12 @@ export function BoardPage() {
       queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
         upsertTicket(currentTickets, payload.ticket)
       );
-    });
-
-    socket.on("ticket:updated", (payload) => {
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    };
+    const handleTicketUpdated = (payload: {
+      projectId: string;
+      ticket: Ticket;
+    }) => {
       if (payload.projectId !== projectId) {
         return;
       }
@@ -576,9 +267,12 @@ export function BoardPage() {
       queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
         upsertTicket(currentTickets, payload.ticket)
       );
-    });
-
-    socket.on("ticket:deleted", (payload) => {
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    };
+    const handleTicketDeleted = (payload: {
+      projectId: string;
+      ticketId: string;
+    }) => {
       if (payload.projectId !== projectId) {
         return;
       }
@@ -589,12 +283,123 @@ export function BoardPage() {
       setSelectedTicketId((currentTicketId) =>
         currentTicketId === payload.ticketId ? null : currentTicketId
       );
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    };
+    const handleProjectUpdated = (payload: {
+      project: Pick<Project, "id" | "name" | "description" | "updatedAt">;
+    }) => {
+      queryClient.setQueryData<Project[]>(projectsQueryKey, (current = []) =>
+        current.map((currentProject) =>
+          currentProject.id === payload.project.id
+            ? { ...currentProject, ...payload.project }
+            : currentProject
+        )
+      );
+    };
+    const handleTeamUpdated = (payload: {
+      projectId: string;
+      team: ProjectTeam;
+    }) => {
+      if (payload.projectId !== projectId) {
+        return;
+      }
+
+      queryClient.setQueryData(teamQueryKey, payload.team);
+    };
+    const handleConnect = () => {
+      joinProjectRoom(projectId, (payload) => {
+        if (!payload.ok) {
+          setMutationError(payload.error ?? "Unable to join project updates.");
+        }
+      });
+    };
+
+    socket.on("ticket:created", handleTicketCreated);
+    socket.on("ticket:updated", handleTicketUpdated);
+    socket.on("ticket:deleted", handleTicketDeleted);
+    socket.on("project:updated", handleProjectUpdated);
+    socket.on("project:team-updated", handleTeamUpdated);
+    socket.on("connect", handleConnect);
+    joinProjectRoom(projectId, (payload) => {
+      if (!payload.ok) {
+        setMutationError(payload.error ?? "Unable to join project updates.");
+      }
     });
 
     return () => {
-      socket.disconnect();
+      leaveProjectRoom(projectId);
+      socket.off("connect", handleConnect);
+      socket.off("ticket:created", handleTicketCreated);
+      socket.off("ticket:updated", handleTicketUpdated);
+      socket.off("ticket:deleted", handleTicketDeleted);
+      socket.off("project:updated", handleProjectUpdated);
+      socket.off("project:team-updated", handleTeamUpdated);
     };
-  }, [accessToken, projectId, queryClient, queryKey]);
+  }, [projectId, queryClient, queryKey, teamQueryKey]);
+
+  const createTicketMutation = useMutation<
+    Ticket,
+    Error,
+    { status: TicketStatus; title: string },
+    { optimisticId?: string; previousTickets?: Ticket[] }
+  >({
+    mutationFn: ({ status, title }) =>
+      createTicketRequest({
+        projectId,
+        payload: {
+          title,
+          status,
+          priority: "medium",
+        },
+      }),
+    onMutate: async ({ status, title }) => {
+      setCreateError(null);
+      setMutationError(null);
+      await queryClient.cancelQueries({ queryKey });
+      const previousTickets = queryClient.getQueryData<Ticket[]>(queryKey);
+      const currentTickets = previousTickets ?? [];
+      const nextNumber =
+        Math.max(0, ...currentTickets.map((ticket) => ticket.ticketNumber)) + 1;
+      const optimisticTicket = createOptimisticTicket({
+        projectId,
+        status,
+        ticketNumber: nextNumber,
+        title,
+      });
+
+      queryClient.setQueryData<Ticket[]>(queryKey, [
+        ...currentTickets,
+        optimisticTicket,
+      ]);
+
+      return {
+        optimisticId: optimisticTicket.id,
+        previousTickets,
+      };
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previousTickets) {
+        queryClient.setQueryData(queryKey, context.previousTickets);
+      }
+
+      setCreateError(getDisplayError(error));
+    },
+    onSuccess: (createdTicket, _variables, context) => {
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        upsertTicket(
+          currentTickets.filter(
+            (ticket) => ticket.id !== context?.optimisticId
+          ),
+          createdTicket
+        )
+      );
+      setAddingStatus(null);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    },
+  });
 
   const updateTicketMutation = useMutation<
     Ticket,
@@ -611,7 +416,9 @@ export function BoardPage() {
 
       queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
         currentTickets.map((ticket) =>
-          ticket.id === ticketId ? { ...ticket, ...payload } : ticket
+          ticket.id === ticketId
+            ? { ...ticket, ...payload, updatedAt: new Date().toISOString() }
+            : ticket
         )
       );
 
@@ -628,17 +435,143 @@ export function BoardPage() {
         upsertTicket(currentTickets, updatedTicket)
       );
     },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    },
+  });
+
+  const duplicateTicketMutation = useMutation({
+    mutationFn: ({ ticketId }: { ticketId: string }) =>
+      duplicateTicketRequest({ projectId, ticketId }),
+    onError: (error) => setMutationError(getDisplayError(error)),
+    onSuccess: (ticket) => {
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        upsertTicket(currentTickets, ticket)
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    },
+  });
+
+  const deleteTicketMutation = useMutation<
+    void,
+    Error,
+    { ticketId: string },
+    { previousTickets?: Ticket[] }
+  >({
+    mutationFn: ({ ticketId }) => deleteTicketRequest({ projectId, ticketId }),
+    onMutate: async ({ ticketId }) => {
+      setMutationError(null);
+      await queryClient.cancelQueries({ queryKey });
+      const previousTickets = queryClient.getQueryData<Ticket[]>(queryKey);
+
+      queryClient.setQueryData<Ticket[]>(queryKey, (currentTickets = []) =>
+        currentTickets.filter((ticket) => ticket.id !== ticketId)
+      );
+      setSelectedTicketId((currentTicketId) =>
+        currentTicketId === ticketId ? null : currentTicketId
+      );
+
+      return { previousTickets };
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previousTickets) {
+        queryClient.setQueryData(queryKey, context.previousTickets);
+      }
+      setMutationError(getDisplayError(error));
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    },
+  });
+
+  const updateProjectMutation = useMutation({
+    mutationFn: ({
+      name,
+      projectId: nextProjectId,
+    }: {
+      name: string;
+      projectId: string;
+    }) =>
+      updateProjectRequest({
+        projectId: nextProjectId,
+        payload: { name },
+      }),
+    onSuccess: (updatedProject) => {
+      queryClient.setQueryData<Project[]>(projectsQueryKey, (current = []) =>
+        current.map((item) =>
+          item.id === updatedProject.id ? updatedProject : item
+        )
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
+    },
   });
 
   const tickets = useMemo(() => ticketsQuery.data ?? [], [ticketsQuery.data]);
+  const filteredTickets = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+
+    return tickets.filter((ticket) => {
+      const matchesSearch =
+        !normalizedSearch ||
+        ticket.title.toLowerCase().includes(normalizedSearch);
+      const matchesPriority =
+        priorityFilter === "all" || ticket.priority === priorityFilter;
+      const matchesAssignee =
+        assigneeFilter === "all" ||
+        (assigneeFilter === "unassigned" && !ticket.assigneeId) ||
+        ticket.assigneeId === assigneeFilter;
+
+      return matchesSearch && matchesPriority && matchesAssignee;
+    });
+  }, [assigneeFilter, priorityFilter, search, tickets]);
   const ticketsByStatus = useMemo(
-    () => groupTicketsByStatus(tickets),
-    [tickets]
+    () => groupTicketsByStatus(filteredTickets),
+    [filteredTickets]
   );
   const selectedTicket = useMemo(
     () => tickets.find((ticket) => ticket.id === selectedTicketId) ?? null,
     [selectedTicketId, tickets]
   );
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isEditingElement(event.target)) {
+        return;
+      }
+
+      if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        setAddingStatus("todo");
+      }
+
+      if (event.key === "/") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+
+      if (event.key === "?") {
+        event.preventDefault();
+        setIsShortcutsOpen(true);
+      }
+
+      if (event.key === "Escape") {
+        setAddingStatus(null);
+        setSelectedTicketId(null);
+        setIsShortcutsOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const handleDragStart = (event: DragStartEvent) => {
     didDragRef.current = true;
@@ -677,81 +610,285 @@ export function BoardPage() {
     setSelectedTicketId(ticketId);
   };
 
-  const handleSaveTicket = useCallback(
-    (ticketId: string, payload: UpdateTicketPayload) => {
-      updateTicketMutation.mutate({ ticketId, payload });
+  const handleCreateTicket = useCallback(
+    (status: TicketStatus, title: string) => {
+      createTicketMutation.mutate({ status, title });
     },
-    [updateTicketMutation]
+    [createTicketMutation]
   );
 
-  return (
-    <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-50 sm:px-6 lg:px-8">
-      <section className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-7xl flex-col gap-6">
-        <div className="flex flex-col gap-4 border-b border-slate-800 pb-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.24em] text-teal-300">
-              Project Board
-            </p>
-            <h1 className="mt-3 text-3xl font-bold leading-tight sm:text-4xl">
-              Ticket workflow
-            </h1>
-          </div>
-          <Link
-            className="w-full rounded-md border border-slate-700 px-4 py-2.5 text-center font-medium text-slate-100 transition hover:border-teal-300 hover:text-teal-200 sm:w-auto"
-            to="/dashboard"
-          >
-            Back to dashboard
-          </Link>
-        </div>
+  const handleMenuAction = (ticket: Ticket, action: TicketMenuAction) => {
+    if (action === "edit") {
+      setSelectedTicketId(ticket.id);
+      return;
+    }
 
-        {ticketsQuery.isLoading ? (
-          <div className="rounded-lg border border-slate-800 bg-slate-900 p-6 text-slate-300">
-            Loading tickets...
+    if (action === "duplicate") {
+      duplicateTicketMutation.mutate({ ticketId: ticket.id });
+      return;
+    }
+
+    deleteTicketMutation.mutate({ ticketId: ticket.id });
+  };
+
+  const saveProjectName = () => {
+    const name = projectNameDraft.trim();
+
+    setIsProjectNameEditing(false);
+
+    if (!project || !isProjectOwner || !name || name === project.name) {
+      setProjectNameDraft(project?.name ?? "");
+      return;
+    }
+
+    updateProjectMutation.mutate({ projectId: project.id, name });
+  };
+
+  return (
+    <main className="min-h-screen bg-bg-primary px-4 py-6 text-text-primary sm:px-6 lg:px-8">
+      <CommandPalette onCreateTicket={() => setAddingStatus("todo")} />
+      <section className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-7xl flex-col gap-5">
+        <header className="flex flex-col gap-4 border-b border-border-subtle pb-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0">
+              <p className="text-section-header uppercase text-accent">
+                Project Board
+              </p>
+              {isProjectNameEditing && isProjectOwner ? (
+                <input
+                  autoFocus
+                  className="mt-3 w-full max-w-xl border-0 bg-transparent p-0 text-5xl font-semibold leading-tight text-text-primary focus:shadow-none"
+                  onBlur={saveProjectName}
+                  onChange={(event) => setProjectNameDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      saveProjectName();
+                    }
+
+                    if (event.key === "Escape") {
+                      setProjectNameDraft(project?.name ?? "");
+                      setIsProjectNameEditing(false);
+                    }
+                  }}
+                  value={projectNameDraft}
+                />
+              ) : (
+                <button
+                  className={`mt-3 block max-w-full truncate text-left text-5xl font-semibold leading-tight text-text-primary ${
+                    isProjectOwner ? "hover:text-accent" : "cursor-default"
+                  }`}
+                  onClick={() => {
+                    if (!isProjectOwner) {
+                      return;
+                    }
+
+                    setProjectNameDraft(project?.name ?? "");
+                    setIsProjectNameEditing(true);
+                  }}
+                  type="button"
+                >
+                  {project?.name ?? "Ticket workflow"}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <NotificationsDropdown />
+              <button
+                className="btn-ghost"
+                disabled={!projectId}
+                onClick={() => setIsTeamOpen(true)}
+                type="button"
+              >
+                Team
+              </button>
+              <button
+                className="btn-primary"
+                disabled={!projectId}
+                onClick={() => setAddingStatus("todo")}
+                type="button"
+              >
+                New Ticket <span className="ml-2 text-white/60">N</span>
+              </button>
+              <AIBreakdownModal
+                disabled={!projectId}
+                onTicketsCreated={(createdTickets) => {
+                  queryClient.setQueryData<Ticket[]>(queryKey, (current = []) =>
+                    createdTickets.reduce(
+                      (accumulator, nextTicket) =>
+                        upsertTicket(accumulator, nextTicket),
+                      current
+                    )
+                  );
+                  void queryClient.invalidateQueries({ queryKey });
+                  void queryClient.invalidateQueries({
+                    queryKey: projectsQueryKey,
+                  });
+                }}
+                projectId={projectId}
+              />
+              <Link className="btn-ghost" to="/dashboard">
+                Dashboard
+              </Link>
+            </div>
           </div>
+
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-1 flex-col gap-3 md:flex-row">
+              <label className="min-w-0 flex-1">
+                <span className="sr-only">Search tickets</span>
+                <input
+                  className="w-full"
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search tickets..."
+                  ref={searchInputRef}
+                  value={search}
+                />
+              </label>
+              <select
+                className="md:w-48"
+                onChange={(event) => setAssigneeFilter(event.target.value)}
+                value={assigneeFilter}
+              >
+                <option value="all">All assignees</option>
+                <option value="unassigned">Unassigned</option>
+                {users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="md:w-44"
+                onChange={(event) =>
+                  setPriorityFilter(
+                    event.target.value as TicketPriority | "all"
+                  )
+                }
+                value={priorityFilter}
+              >
+                {priorityFilterOptions.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {priority === "all"
+                      ? "All priorities"
+                      : priorityLabels[priority]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="inline-flex rounded-button border border-surface-border bg-surface p-1">
+              {(["board", "list"] as ViewMode[]).map((mode) => (
+                <button
+                  className={`rounded-button px-3 py-1.5 text-button ${
+                    viewMode === mode
+                      ? "bg-elevated text-text-primary"
+                      : "text-text-secondary hover:text-text-primary"
+                  }`}
+                  key={mode}
+                  onClick={() => setViewMode(mode)}
+                  type="button"
+                >
+                  {mode === "board" ? "Board view" : "List view"}
+                </button>
+              ))}
+            </div>
+          </div>
+        </header>
+
+        {ticketsQuery.isLoading || projectsQuery.isLoading ? (
+          <div className="card p-6 text-text-muted">Loading board...</div>
         ) : null}
 
         {ticketsQuery.isError ? (
-          <div className="rounded-lg border border-red-900/70 bg-red-950/40 p-6 text-red-100">
+          <div className="rounded-card border border-red-500/40 bg-red-500/10 p-6 text-red-100">
             {getDisplayError(ticketsQuery.error)}
           </div>
         ) : null}
 
         {mutationError ? (
-          <div className="rounded-lg border border-amber-700/70 bg-amber-950/40 p-4 text-sm text-amber-100">
+          <div className="rounded-card border border-amber-500/40 bg-amber-500/10 p-4 text-body text-amber-100">
             {mutationError}
           </div>
         ) : null}
 
         {!ticketsQuery.isLoading && !ticketsQuery.isError ? (
-          <DndContext
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-            onDragStart={handleDragStart}
-            sensors={sensors}
-          >
-            <div className="-mx-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
-              <div className="flex min-w-max gap-4 lg:grid lg:min-w-0 lg:grid-cols-3">
-                {boardColumns.map((column) => (
-                  <BoardColumnView
-                    activeTicketId={activeTicketId}
-                    column={column}
-                    key={column.status}
-                    onOpenTicket={handleOpenTicket}
-                    tickets={ticketsByStatus[column.status]}
-                  />
-                ))}
-              </div>
+          filteredTickets.length === 0 && search.trim() ? (
+            <div className="card p-8 text-center text-body text-[#6b6b6b]">
+              No results for {search.trim()}
             </div>
-          </DndContext>
+          ) : viewMode === "board" ? (
+            <DndContext
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+              onDragStart={handleDragStart}
+              sensors={sensors}
+            >
+              <div className="-mx-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
+                <div className="flex min-w-max gap-4 lg:grid lg:min-w-0 lg:grid-cols-4">
+                  {boardColumns.map((column) => (
+                    <BoardColumnView
+                      activeTicketId={activeTicketId}
+                      addError={createError}
+                      addingStatus={addingStatus}
+                      column={column}
+                      isCreating={createTicketMutation.isPending}
+                      key={column.status}
+                      onCancelAdd={() => {
+                        setAddingStatus(null);
+                        setCreateError(null);
+                      }}
+                      onCreateTicket={handleCreateTicket}
+                      onMenuAction={handleMenuAction}
+                      onOpenTicket={handleOpenTicket}
+                      onStartAdd={(status) => {
+                        setCreateError(null);
+                        setAddingStatus(status);
+                      }}
+                      tickets={ticketsByStatus[column.status]}
+                    />
+                  ))}
+                </div>
+              </div>
+            </DndContext>
+          ) : (
+            <TicketListView
+              onOpenTicket={handleOpenTicket}
+              tickets={filteredTickets}
+            />
+          )
         ) : null}
+
+        {projectId ? <ProjectChatPanel projectId={projectId} /> : null}
+
+        <footer className="mt-auto text-[11px] text-[#3a3a3a]">
+          Press ? for shortcuts
+        </footer>
       </section>
 
       {selectedTicket ? (
         <TicketDetailPanel
-          isSaving={updateTicketMutation.isPending}
+          isSaving={
+            updateTicketMutation.isPending &&
+            updateTicketMutation.variables?.ticketId === selectedTicket.id
+          }
+          key={selectedTicket.id}
           onClose={() => setSelectedTicketId(null)}
-          onSave={handleSaveTicket}
+          onSave={(ticketId, payload) =>
+            updateTicketMutation.mutate({ ticketId, payload })
+          }
           ticket={selectedTicket}
+          users={users}
+        />
+      ) : null}
+
+      {isShortcutsOpen ? (
+        <ShortcutsModal onClose={() => setIsShortcutsOpen(false)} />
+      ) : null}
+
+      {isTeamOpen && projectId ? (
+        <ProjectTeamModal
+          isOwner={isProjectOwner}
+          onClose={() => setIsTeamOpen(false)}
+          projectId={projectId}
         />
       ) : null}
     </main>

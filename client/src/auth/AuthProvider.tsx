@@ -14,6 +14,7 @@ import {
   setApiAccessToken,
   type AuthUser,
 } from "@/lib/api";
+import { disconnectSocket } from "@/lib/socket";
 
 type LoginPayload = {
   email: string;
@@ -37,6 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
 
   const clearAuth = useCallback(() => {
+    disconnectSocket();
     setUser(null);
     setAccessToken(null);
     setApiAccessToken(null);
