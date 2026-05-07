@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import request from "supertest";
 import {
   createTestApp,
+  createTestProjectMember,
   createTestProject,
   createTestTicket,
   registerUser,
@@ -157,6 +158,7 @@ describe("Tickets Integration Tests", () => {
         name: "Assignee User",
         password: "AssigneePassword123!",
       });
+      await createTestProjectMember(project.id, assigneeResult.user.id);
 
       const ticketData = {
         title: "Assigned Ticket",
@@ -220,7 +222,7 @@ describe("Tickets Integration Tests", () => {
         },
         {
           body: { title: "Valid Title", assigneeId: "invalid-id" },
-          expectedError: "assigneeId must reference an existing user.",
+          expectedError: "assigneeId must reference a project member.",
           hasFields: false,
         },
       ];
@@ -388,6 +390,7 @@ describe("Tickets Integration Tests", () => {
         name: "New Assignee",
         password: "NewAssigneePassword123!",
       });
+      await createTestProjectMember(project.id, assigneeResult.user.id);
 
       const updateData = {
         assigneeId: assigneeResult.user.id,
@@ -410,6 +413,7 @@ describe("Tickets Integration Tests", () => {
         name: "Temp Assignee",
         password: "TempAssigneePassword123!",
       });
+      await createTestProjectMember(project.id, assigneeResult.user.id);
 
       await request(app)
         .patch(`/projects/${project.id}/tickets/${ticket.id}`)
