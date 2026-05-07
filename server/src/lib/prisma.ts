@@ -17,7 +17,7 @@ const globalForPrisma = globalThis as {
 };
 
 const adapter = new PrismaPg({
-  connectionString: getDatabaseUrl()
+  connectionString: getDatabaseUrl(),
 });
 
 const prisma = globalForPrisma.prisma ?? new PrismaClient({ adapter });

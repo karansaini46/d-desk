@@ -15,7 +15,7 @@ test("GET /health returns 200 JSON", async () => {
     json(payload) {
       body = payload;
       return this;
-    }
+    },
   };
 
   await getHealth({}, response);
@@ -25,7 +25,9 @@ test("GET /health returns 200 JSON", async () => {
 });
 
 test("app registers GET /health", () => {
-  const healthRoute = app.router.stack.find((layer) => layer.route?.path === "/health");
+  const healthRoute = app.router.stack.find(
+    (layer) => layer.route?.path === "/health"
+  );
 
   assert(healthRoute);
   assert.equal(healthRoute.route.methods.get, true);

@@ -12,7 +12,8 @@ export default function App() {
             Frontend workspace is ready.
           </h1>
           <p className="max-w-2xl text-base text-slate-300 sm:text-lg">
-            Tailwind utilities are active and TypeScript path aliases resolve from
+            Tailwind utilities are active and TypeScript path aliases resolve
+            from
             <code className="ml-1 rounded bg-slate-800 px-2 py-1 text-sm text-cyan-200">
               @/
             </code>
