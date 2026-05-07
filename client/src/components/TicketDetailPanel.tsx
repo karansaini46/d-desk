@@ -227,15 +227,15 @@ export function TicketDetailPanel({
   };
 
   return (
-    <div className="fixed inset-y-0 right-0 z-50 flex w-full justify-end bg-black/30 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/10">
       <button
         aria-label="Close ticket details"
-        className="hidden flex-1 cursor-default sm:block"
+        className="hidden flex-1 cursor-default bg-black/10 lg:block"
         onClick={onClose}
         type="button"
       />
-      <aside className="flex h-full w-full max-w-[400px] flex-col border-l border-[#1f1f1f] bg-[#111111] text-text-primary shadow-glow">
-        <header className="flex items-center justify-between border-b border-surface-border px-5 py-4">
+      <aside className="flex h-full w-full max-w-[420px] flex-col border-l border-surface-border bg-elevated/98 text-text-primary shadow-2xl backdrop-blur-sm">
+        <header className="flex items-start justify-between gap-4 border-b border-surface-border px-5 py-4">
           <div>
             <p className="font-mono text-[11px] text-text-tertiary">
               {ticket.ticketKey}
@@ -258,7 +258,7 @@ export function TicketDetailPanel({
             </span>
             <button
               aria-label="Close details"
-              className="flex h-8 w-8 items-center justify-center rounded-button border border-surface-border text-text-secondary hover:border-accent hover:text-text-primary"
+              className="flex h-8 w-8 items-center justify-center rounded-button border border-surface-border bg-surface text-text-secondary hover:border-accent hover:text-text-primary"
               onClick={onClose}
               type="button"
             >
@@ -346,7 +346,7 @@ export function TicketDetailPanel({
               />
             </label>
 
-            <section>
+            <section className="rounded-card border border-surface-border bg-surface p-4">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-label uppercase text-text-secondary">
                   Description
@@ -377,7 +377,7 @@ export function TicketDetailPanel({
                 />
               ) : (
                 <button
-                  className="min-h-28 w-full rounded-card border border-surface-border bg-surface p-3 text-left text-body leading-6 text-text-muted hover:border-elevated-border"
+                  className="min-h-28 w-full rounded-card border border-surface-border bg-elevated p-3 text-left text-body leading-6 text-text-muted hover:border-accent/40"
                   onClick={() => setIsDescriptionEditing(true)}
                   type="button"
                 >
@@ -392,7 +392,7 @@ export function TicketDetailPanel({
               )}
             </section>
 
-            <section>
+            <section className="rounded-card border border-surface-border bg-surface p-4">
               <h3 className="mb-2 text-label uppercase text-text-secondary">
                 Labels
               </h3>
@@ -439,7 +439,7 @@ export function TicketDetailPanel({
               />
             </section>
 
-            <section>
+            <section className="rounded-card border border-surface-border bg-surface p-4">
               <h3 className="mb-2 text-label uppercase text-text-secondary">
                 Acceptance criteria
               </h3>
@@ -498,7 +498,7 @@ export function TicketDetailPanel({
               />
             </section>
 
-            <section className="border-t border-surface-border pt-4">
+            <section className="rounded-card border border-surface-border bg-surface p-4">
               <h3 className="mb-3 text-label uppercase text-text-secondary">
                 Activity
               </h3>

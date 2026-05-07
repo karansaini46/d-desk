@@ -1,6 +1,11 @@
 import bcrypt from "bcrypt";
 import { createHash, randomUUID } from "node:crypto";
-import { Router, type Request, type Response } from "express";
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import jwt, { type JwtPayload, type SignOptions } from "jsonwebtoken";
 import { z } from "zod";
 import { requireAuth } from "./auth-middleware.ts";
@@ -232,7 +237,8 @@ async function sendAuthSuccess(
 
 export async function register(
   request: Request,
-  response: Response
+  response: Response,
+  next?: NextFunction
 ): Promise<void> {
   const body = request.body as RegisterRequestBody;
   const prisma = getPrisma(request);
@@ -275,7 +281,17 @@ export async function register(
       return;
     }
 
-    response.status(500).json({ error: "Unable to register user." });
+    if (next) {
+      next(error);
+      return;
+    }
+
+    response
+      .status(500)
+      .json({
+        error:
+          error instanceof Error ? error.message : "Unable to register user.",
+      });
   }
 }
 

@@ -11,11 +11,13 @@ import {
   createTicketsBulkRequest,
   type TaskBreakdownItem,
   type TicketPriority,
+  type Ticket,
 } from "@/lib/api";
 
 type AIBreakdownModalProps = {
   disabled?: boolean;
   projectId: string;
+  onTicketsCreated?: (tickets: Ticket[]) => void;
 };
 
 const characterLimit = 150;
@@ -46,6 +48,7 @@ function getCooldownSeconds(cooldownUntil: number | null): number {
 export function AIBreakdownModal({
   disabled = false,
   projectId,
+  onTicketsCreated,
 }: AIBreakdownModalProps) {
   const [cooldownRemaining, setCooldownRemaining] = useState(0);
   const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
@@ -211,7 +214,7 @@ export function AIBreakdownModal({
     });
   };
 
-  const handleCreateTickets = async () => {
+  const handleCreateTicketsClick = async () => {
     if (selectedTasks.length === 0 || createRequestPendingRef.current) {
       return;
     }
@@ -220,7 +223,7 @@ export function AIBreakdownModal({
     setIsCreating(true);
 
     try {
-      await createTicketsBulkRequest({
+      const createdTickets = await createTicketsBulkRequest({
         projectId,
         payload: selectedTasks.map((task) => ({
           title: task.title,
@@ -230,9 +233,11 @@ export function AIBreakdownModal({
         })),
       });
 
+      onTicketsCreated?.(createdTickets);
+      showErrorToast(`${createdTickets.length} ticket(s) created.`);
       closeModal();
-    } catch {
-      showErrorToast(bulkCreateFailureMessage);
+    } catch (error) {
+      showErrorToast(getErrorMessage(error, bulkCreateFailureMessage));
     } finally {
       createRequestPendingRef.current = false;
       setIsCreating(false);
@@ -416,7 +421,7 @@ export function AIBreakdownModal({
                   isCreating ||
                   isLoading
                 }
-                onClick={handleCreateTickets}
+                onClick={handleCreateTicketsClick}
                 type="button"
               >
                 {isCreating ? (
