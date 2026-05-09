@@ -22,13 +22,15 @@ Required Vercel settings:
 Required Vercel environment variables:
 
 ```sh
-VITE_API_URL=https://your-railway-api.example.com
 VITE_SOCKET_URL=https://your-railway-api.example.com
 ```
 
 The root `vercel.json` is configured for this client-only deployment. The client
 build mirrors `client/dist` to root `dist` so Vercel can publish the app from the
-repo root.
+repo root. HTTP API calls go through the Vercel `/api/*` rewrite to Railway, so
+`VITE_API_URL` can be left unset. If you do set it in Vercel, use `/api`, not the
+Railway URL. Keep `VITE_SOCKET_URL` pointed at Railway because Socket.IO needs
+the long-running server directly.
 
 ## Railway Server
 
@@ -48,6 +50,15 @@ CLIENT_URL=https://your-vercel-app.example.com
 CORS_ALLOWED_ORIGINS=https://your-vercel-app.example.com
 ```
 
+Optional Railway environment variables:
+
+```sh
+REFRESH_TOKEN_COOKIE_PATH=/
+```
+
+In production the server defaults the refresh cookie path to `/`, which lets
+browser refresh requests work through Vercel `/api/auth/refresh`.
+
 The Railway start command is `pnpm run start:deploy`, which runs Prisma
 migrations before starting the server. Railway checks `/ready`, so the service
 will not become healthy until the database has the auth tables needed by login
@@ -60,9 +71,10 @@ If login or registration fails after deployment:
 1. Open the Railway API `/ready` endpoint. It must return `{ "status": "ready" }`.
 2. If `/ready` returns missing schema, redeploy Railway so `prisma migrate deploy`
    runs against the production `DATABASE_URL`.
-3. Confirm Vercel `VITE_API_URL` and `VITE_SOCKET_URL` point to the Railway API,
-   not the Vercel frontend URL.
-4. Confirm Railway `CLIENT_URL` and `CORS_ALLOWED_ORIGINS` exactly match the
+3. Confirm Vercel `/api/ready` reaches the Railway API through the rewrite.
+4. Confirm Vercel `VITE_API_URL` is unset or `/api`, and `VITE_SOCKET_URL`
+   points to the Railway API.
+5. Confirm Railway `CLIENT_URL` and `CORS_ALLOWED_ORIGINS` exactly match the
    Vercel frontend origin.
-5. Redeploy Vercel after changing any `VITE_*` variables because they are baked
+6. Redeploy Vercel after changing any `VITE_*` variables because they are baked
    into the client at build time.

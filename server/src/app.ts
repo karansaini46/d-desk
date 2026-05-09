@@ -13,6 +13,7 @@ import ticketsRouter from "./tickets.ts";
 import usersRouter from "./users.ts";
 import workspaceTicketsRouter from "./workspace-tickets.ts";
 import prisma from "./lib/prisma.ts";
+import { getAllowedOrigins } from "./allowed-origins.ts";
 import type { PrismaClient } from "./generated/prisma/client.ts";
 import { errorHandler, type ApiError } from "./middleware/error-handler.ts";
 
@@ -83,20 +84,6 @@ export async function getReadiness(req: Request, res: Response): Promise<void> {
       error: "Database readiness check failed.",
     });
   }
-}
-
-function getAllowedOrigins(): string[] {
-  const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  if (configuredOrigins?.length) {
-    return configuredOrigins;
-  }
-
-  return process.env.NODE_ENV === "production"
-    ? [process.env.CLIENT_URL || "https://karansaini46-d-desk.vercel.app"]
-    : ["http://localhost:5173", "http://127.0.0.1:5173"];
 }
 
 function applyCorsHeaders(request: Request, response: Response): void {

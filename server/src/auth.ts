@@ -94,6 +94,16 @@ function getSaltRounds(): number {
   return DEFAULT_BCRYPT_SALT_ROUNDS;
 }
 
+function getRefreshTokenCookiePath(): string {
+  const configuredPath = process.env.REFRESH_TOKEN_COOKIE_PATH?.trim();
+
+  if (configuredPath) {
+    return configuredPath;
+  }
+
+  return process.env.NODE_ENV === "production" ? "/" : "/auth";
+}
+
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
@@ -182,7 +192,7 @@ function setRefreshTokenCookie(response: Response, refreshToken: string): void {
     httpOnly: true,
     sameSite: isProduction ? "none" : "lax",
     secure: isProduction,
-    path: "/auth",
+    path: getRefreshTokenCookiePath(),
     expires: getRefreshTokenExpiration(refreshToken),
   });
 }
@@ -194,7 +204,7 @@ function clearRefreshTokenCookie(response: Response): void {
     httpOnly: true,
     sameSite: isProduction ? "none" : "lax",
     secure: isProduction,
-    path: "/auth",
+    path: getRefreshTokenCookiePath(),
   });
 }
 

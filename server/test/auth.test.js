@@ -224,8 +224,9 @@ test("POST /auth/register returns 201, an access token, and an httpOnly refresh 
   assert.equal(response.body.user.passwordHash, undefined);
 });
 
-test("POST /auth/register uses cross-site refresh cookie settings in production", async () => {
+test("POST /auth/register uses production refresh cookie settings", async () => {
   const previousNodeEnv = process.env.NODE_ENV;
+  const previousCookiePath = process.env.REFRESH_TOKEN_COOKIE_PATH;
   const { prisma } = createPrismaStub();
   const request = createMockRequest(
     {
@@ -238,6 +239,7 @@ test("POST /auth/register uses cross-site refresh cookie settings in production"
   const response = createMockResponse();
 
   process.env.NODE_ENV = "production";
+  delete process.env.REFRESH_TOKEN_COOKIE_PATH;
 
   try {
     await register(request, response);
@@ -246,11 +248,18 @@ test("POST /auth/register uses cross-site refresh cookie settings in production"
 
     assert.equal(refreshTokenCookie.options.sameSite, "none");
     assert.equal(refreshTokenCookie.options.secure, true);
+    assert.equal(refreshTokenCookie.options.path, "/");
   } finally {
     if (previousNodeEnv === undefined) {
       delete process.env.NODE_ENV;
     } else {
       process.env.NODE_ENV = previousNodeEnv;
+    }
+
+    if (previousCookiePath === undefined) {
+      delete process.env.REFRESH_TOKEN_COOKIE_PATH;
+    } else {
+      process.env.REFRESH_TOKEN_COOKIE_PATH = previousCookiePath;
     }
   }
 });
@@ -455,6 +464,55 @@ test("POST /auth/logout revokes the refresh token and clears the cookie", async 
   );
 
   assert.equal(refreshResponse.statusCode, 403);
+});
+
+test("POST /auth/logout clears the production refresh cookie path", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousCookiePath = process.env.REFRESH_TOKEN_COOKIE_PATH;
+  const { prisma } = createPrismaStub();
+
+  process.env.NODE_ENV = "production";
+  delete process.env.REFRESH_TOKEN_COOKIE_PATH;
+
+  try {
+    const registerResponse = createMockResponse();
+
+    await register(
+      createMockRequest(
+        {
+          name: "Proxy Example",
+          email: "proxy@example.com",
+          password: "ValidPassword123!",
+        },
+        prisma
+      ),
+      registerResponse
+    );
+
+    const refreshToken = getRefreshTokenCookie(registerResponse).value;
+    const response = createMockResponse();
+
+    await logout(
+      createMockRequest({}, prisma, createRefreshCookieHeader(refreshToken)),
+      response
+    );
+
+    assert.equal(response.statusCode, 204);
+    assert.equal(getRefreshTokenCookie(response).cleared, true);
+    assert.equal(getRefreshTokenCookie(response).options.path, "/");
+  } finally {
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+
+    if (previousCookiePath === undefined) {
+      delete process.env.REFRESH_TOKEN_COOKIE_PATH;
+    } else {
+      process.env.REFRESH_TOKEN_COOKIE_PATH = previousCookiePath;
+    }
+  }
 });
 
 test("auth middleware returns 401 without a Bearer token", async () => {
