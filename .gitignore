@@ -12,3 +12,4 @@ coverage
 server/src/generated
 .husky/_
  d desk/
+*cookies.txt
