@@ -107,11 +107,14 @@ export function DashboardPage() {
 
       return { previousDashboard };
     },
-    onError: (error, _payload, context) => {
+    onError: (error, payload, context) => {
       if (context?.previousDashboard) {
         queryClient.setQueryData(dashboardQueryKey, context.previousDashboard);
       }
 
+      setIsCreateModalOpen(true);
+      setName(payload.name);
+      setDescription(payload.description ?? "");
       setFormError(getErrorMessage(error, "Unable to create project."));
     },
     onSuccess: resetCreateModal,
@@ -195,11 +198,13 @@ export function DashboardPage() {
       return;
     }
 
-    setFormError(null);
-    createProjectMutation.mutate({
+    const payload = {
       name: trimmedName,
       description: description.trim() || undefined,
-    });
+    };
+
+    resetCreateModal();
+    createProjectMutation.mutate(payload);
   };
 
   const handleLogout = async () => {
