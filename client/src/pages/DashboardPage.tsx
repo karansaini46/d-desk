@@ -47,6 +47,13 @@ export function DashboardPage() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [name, setName] = useState("");
 
+  const resetCreateModal = useCallback(() => {
+    setIsCreateModalOpen(false);
+    setName("");
+    setDescription("");
+    setFormError(null);
+  }, []);
+
   const dashboardQuery = useQuery({
     queryKey: dashboardQueryKey,
     queryFn: getProjectsDashboardRequest,
@@ -107,9 +114,7 @@ export function DashboardPage() {
 
       setFormError(getErrorMessage(error, "Unable to create project."));
     },
-    onSuccess: () => {
-      closeCreateModal();
-    },
+    onSuccess: resetCreateModal,
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: dashboardQueryKey });
       void queryClient.invalidateQueries({ queryKey: projectsQueryKey });
@@ -162,11 +167,8 @@ export function DashboardPage() {
       return;
     }
 
-    setIsCreateModalOpen(false);
-    setName("");
-    setDescription("");
-    setFormError(null);
-  }, [createProjectMutation.isPending]);
+    resetCreateModal();
+  }, [createProjectMutation.isPending, resetCreateModal]);
 
   useEffect(() => {
     if (!isCreateModalOpen) {
