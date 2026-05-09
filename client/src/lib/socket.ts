@@ -45,7 +45,10 @@ type ClientToServerEvents = {
   ) => void;
 };
 
-const socketUrl = import.meta.env.VITE_SOCKET_URL as string | undefined;
+const productionSocketUrl = "https://d-desk-server-production.up.railway.app";
+const socketUrl =
+  (import.meta.env.VITE_SOCKET_URL as string | undefined) ??
+  (import.meta.env.PROD ? productionSocketUrl : undefined);
 
 const state: SocketConnectionState = {
   authToken: null,

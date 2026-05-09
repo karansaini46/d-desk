@@ -209,8 +209,12 @@ export class ApiError extends Error {
   }
 }
 
+const productionApiUrl = "https://d-desk-server-production.up.railway.app";
+
 export const api: AxiosInstance = axios.create({
-  baseURL: import.meta.env.VITE_API_URL as string | undefined,
+  baseURL:
+    (import.meta.env.VITE_API_URL as string | undefined) ??
+    (import.meta.env.PROD ? productionApiUrl : undefined),
   withCredentials: true,
 });
 
