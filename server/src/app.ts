@@ -20,6 +20,71 @@ export function getHealth(_req: Request, res: Response): void {
   res.status(200).json({ status: "ok" });
 }
 
+const REQUIRED_AUTH_SCHEMA_COLUMNS = [
+  { tableName: "User", columnName: "id" },
+  { tableName: "User", columnName: "passwordHash" },
+  { tableName: "RefreshToken", columnName: "id" },
+  { tableName: "RefreshToken", columnName: "tokenHash" },
+] as const;
+
+type AuthSchemaColumn = (typeof REQUIRED_AUTH_SCHEMA_COLUMNS)[number];
+
+type AuthSchemaColumnRow = {
+  tableName: string;
+  columnName: string;
+};
+
+function getPrisma(request: Request): PrismaClient {
+  return request.app.locals.prisma as PrismaClient;
+}
+
+function formatAuthSchemaColumn(column: AuthSchemaColumn): string {
+  return `${column.tableName}.${column.columnName}`;
+}
+
+async function getMissingAuthSchemaColumns(
+  prismaClient: PrismaClient
+): Promise<string[]> {
+  const rows = await prismaClient.$queryRawUnsafe<AuthSchemaColumnRow[]>(`
+    SELECT table_name AS "tableName", column_name AS "columnName"
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND (
+        (table_name = 'User' AND column_name IN ('id', 'passwordHash'))
+        OR (table_name = 'RefreshToken' AND column_name IN ('id', 'tokenHash'))
+      )
+  `);
+  const existingColumns = new Set(
+    rows.map((row) => `${row.tableName}.${row.columnName}`)
+  );
+
+  return REQUIRED_AUTH_SCHEMA_COLUMNS.map(formatAuthSchemaColumn).filter(
+    (column) => !existingColumns.has(column)
+  );
+}
+
+export async function getReadiness(req: Request, res: Response): Promise<void> {
+  try {
+    const missingSchema = await getMissingAuthSchemaColumns(getPrisma(req));
+
+    if (missingSchema.length) {
+      res.status(503).json({
+        status: "unavailable",
+        error: "Database schema is not ready.",
+        missingSchema,
+      });
+      return;
+    }
+
+    res.status(200).json({ status: "ready" });
+  } catch {
+    res.status(503).json({
+      status: "unavailable",
+      error: "Database readiness check failed.",
+    });
+  }
+}
+
 function getAllowedOrigins(): string[] {
   const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",")
     .map((origin) => origin.trim())
@@ -30,7 +95,7 @@ function getAllowedOrigins(): string[] {
   }
 
   return process.env.NODE_ENV === "production"
-    ? []
+    ? [process.env.CLIENT_URL || "https://karansaini46-d-desk.vercel.app"]
     : ["http://localhost:5173", "http://127.0.0.1:5173"];
 }
 
@@ -70,6 +135,7 @@ export function createApp(prismaClient: PrismaClient = prisma) {
   app.use(express.json());
   app.locals.prisma = prismaClient;
   app.get("/health", getHealth);
+  app.get("/ready", getReadiness);
   app.use("/ai", aiRouter);
   app.use("/auth", authRouter);
   app.use("/invites", invitesRouter);
