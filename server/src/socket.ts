@@ -179,7 +179,7 @@ function getAllowedOrigins(): string[] {
   }
 
   return process.env.NODE_ENV === "production"
-    ? []
+    ? [process.env.CLIENT_URL || "https://karansaini46-d-desk.vercel.app"]
     : ["http://localhost:5173", "http://127.0.0.1:5173"];
 }
 
