@@ -1,0 +1,132 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.unmock("@tanstack/react-query");
+
+const mocks = vi.hoisted(() => ({
+  createProjectRequest: vi.fn(),
+  getProjectsDashboardRequest: vi.fn(),
+  logout: vi.fn(),
+  navigate: vi.fn(),
+  updateProjectRequest: vi.fn(),
+}));
+
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => mocks.navigate,
+  useSearchParams: () => [new URLSearchParams("newProject=1")],
+}));
+
+vi.mock("@/auth/useAuth", () => ({
+  useAuth: () => ({
+    logout: mocks.logout,
+    user: {
+      email: "karan@example.com",
+      id: "user-1",
+      name: "Karan",
+    },
+  }),
+}));
+
+vi.mock("@/components/CommandPalette", () => ({
+  CommandPalette: () => null,
+}));
+
+vi.mock("@/components/NotificationsDropdown", () => ({
+  NotificationsDropdown: () => null,
+}));
+
+vi.mock("@/components/ProjectCard", () => ({
+  ProjectCard: () => null,
+}));
+
+vi.mock("@/lib/api", () => ({
+  createProjectRequest: mocks.createProjectRequest,
+  getProjectsDashboardRequest: mocks.getProjectsDashboardRequest,
+  updateProjectRequest: mocks.updateProjectRequest,
+}));
+
+const { QueryClient, QueryClientProvider } =
+  await import("@tanstack/react-query");
+const { DashboardPage } = await import("@/pages/DashboardPage");
+
+const emptyStats = {
+  completedThisWeek: 0,
+  inProgress: 0,
+  totalProjects: 0,
+  totalTickets: 0,
+};
+
+function renderDashboard() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      mutations: { retry: false },
+      queries: { retry: false },
+    },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <DashboardPage />
+    </QueryClientProvider>
+  );
+}
+
+describe("DashboardPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getProjectsDashboardRequest.mockResolvedValue({
+      projects: [],
+      stats: emptyStats,
+    });
+    mocks.createProjectRequest.mockImplementation(
+      async (payload: { description?: string; name: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        return {
+          currentUserRole: "owner",
+          description: payload.description ?? null,
+          id: "project-1",
+          lastActivityAt: "2026-05-09T00:00:00.000Z",
+          name: payload.name,
+          progress: 0,
+          statusCounts: {
+            cancelled: 0,
+            done: 0,
+            inProgress: 0,
+            todo: 0,
+          },
+          ticketCount: 0,
+          updatedAt: "2026-05-09T00:00:00.000Z",
+        };
+      }
+    );
+  });
+
+  it("closes the create project modal after a successful create", async () => {
+    const user = userEvent.setup();
+
+    renderDashboard();
+
+    expect(
+      await screen.findByRole("heading", { name: "New Project" })
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/project name/i), "Roadmap");
+    await user.type(screen.getByLabelText(/description/i), "Launch plan");
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+
+    await waitFor(() => {
+      expect(mocks.createProjectRequest).toHaveBeenCalled();
+      expect(mocks.createProjectRequest.mock.calls[0][0]).toEqual({
+        description: "Launch plan",
+        name: "Roadmap",
+      });
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { name: "New Project" })
+      ).not.toBeInTheDocument();
+    });
+  });
+});
