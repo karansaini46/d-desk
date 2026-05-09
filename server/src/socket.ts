@@ -5,6 +5,7 @@ import {
   extractBearerToken,
   type AuthenticatedUser,
 } from "./auth-middleware.ts";
+import { getAllowedOrigins } from "./allowed-origins.ts";
 import type { PrismaClient } from "./generated/prisma/client.ts";
 import { getProjectAccessWhere } from "./project-access.ts";
 
@@ -167,20 +168,6 @@ function getProjectRoom(projectId: string): string {
 
 function getUserRoom(userId: string): string {
   return `user:${userId}`;
-}
-
-function getAllowedOrigins(): string[] {
-  const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  if (configuredOrigins?.length) {
-    return configuredOrigins;
-  }
-
-  return process.env.NODE_ENV === "production"
-    ? [process.env.CLIENT_URL || "https://karansaini46-d-desk.vercel.app"]
-    : ["http://localhost:5173", "http://127.0.0.1:5173"];
 }
 
 async function canAccessProject(
