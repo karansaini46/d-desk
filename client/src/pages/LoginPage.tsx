@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/auth/useAuth";
@@ -19,10 +19,17 @@ type LoginPageProps = {
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
-  const { login, registerUser } = useAuth();
+  const { accessToken, isLoading, login, registerUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [mode, setMode] = useState<AuthMode>(defaultMode);
+
+  useEffect(() => {
+    if (!isLoading && accessToken) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [accessToken, isLoading, navigate]);
+
   const [serverError, setServerError] = useState<string | null>(null);
   const [serverErrorFields, setServerErrorFields] = useState<Record<
     string,
@@ -33,6 +40,7 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
   const from =
     (location.state as { from?: { pathname?: string } } | null)?.from
       ?.pathname ?? "/dashboard";
+
   const {
     control,
     clearErrors,
@@ -46,6 +54,18 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
     },
     mode: "onBlur",
   });
+
+  if (isLoading) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#0a0a0a]">
+        <div
+          aria-label="Loading"
+          className="h-10 w-10 animate-spin rounded-full border-2 border-slate-700 border-t-teal-300"
+          role="status"
+        />
+      </main>
+    );
+  }
 
   function selectMode(nextMode: AuthMode) {
     setMode(nextMode);
