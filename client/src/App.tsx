@@ -5,11 +5,12 @@ import { DashboardPage } from "@/pages/DashboardPage";
 import { InvitePage } from "@/pages/InvitePage";
 import { LoginPage } from "@/pages/LoginPage";
 import { RegisterPage } from "@/pages/RegisterPage";
+import { LandingPage } from "@/pages/LandingPage";
 
 export default function App() {
   return (
     <Routes>
-      <Route element={<Navigate to="/login" replace />} path="/" />
+      <Route element={<LandingPage />} path="/" />
       <Route element={<LoginPage />} path="/login" />
       <Route element={<RegisterPage />} path="/register" />
       <Route element={<ProtectedRoute />}>
@@ -17,7 +18,7 @@ export default function App() {
         <Route element={<InvitePage />} path="/invites/:token" />
         <Route element={<BoardPage />} path="/projects/:id/board" />
       </Route>
-      <Route element={<Navigate to="/login" replace />} path="*" />
+      <Route element={<Navigate to="/" replace />} path="*" />
     </Routes>
   );
 }
