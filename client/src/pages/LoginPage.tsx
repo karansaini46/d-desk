@@ -23,12 +23,15 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const [mode, setMode] = useState<AuthMode>(defaultMode);
+  const from =
+    (location.state as { from?: { pathname?: string } } | null)?.from
+      ?.pathname ?? "/dashboard";
 
   useEffect(() => {
     if (!isLoading && accessToken) {
-      navigate("/dashboard", { replace: true });
+      navigate(from, { replace: true });
     }
-  }, [accessToken, isLoading, navigate]);
+  }, [accessToken, isLoading, navigate, from]);
 
   const [serverError, setServerError] = useState<string | null>(null);
   const [serverErrorFields, setServerErrorFields] = useState<Record<
@@ -37,9 +40,6 @@ export function LoginPage({ defaultMode = "login" }: LoginPageProps) {
   > | null>(null);
   const [serverErrorCode, setServerErrorCode] = useState<string | null>(null);
   const isRegisterMode = mode === "register";
-  const from =
-    (location.state as { from?: { pathname?: string } } | null)?.from
-      ?.pathname ?? "/dashboard";
 
   const {
     control,
