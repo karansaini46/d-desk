@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/auth/useAuth";
 
 type MockTicket = {
   title: string;
@@ -80,6 +81,13 @@ const mockCommands = [
 
 export function LandingPage() {
   const navigate = useNavigate();
+  const { accessToken, isLoading } = useAuth();
+
+  useEffect(() => {
+    if (!isLoading && accessToken) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [accessToken, isLoading, navigate]);
 
   // Interactive AI Breakdown Sandbox State
   const [aiInput, setAiInput] = useState("Build user settings page");
@@ -126,6 +134,18 @@ export function LandingPage() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isPaletteOpen]);
+
+  if (isLoading) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#0a0a0a]">
+        <div
+          aria-label="Loading"
+          className="h-10 w-10 animate-spin rounded-full border-2 border-slate-700 border-t-teal-300"
+          role="status"
+        />
+      </main>
+    );
+  }
 
   // Handle AI Breakdown simulation
   const handleAiSubmit = (e: React.FormEvent) => {
